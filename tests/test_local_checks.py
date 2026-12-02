@@ -57,9 +57,12 @@ class TestLocalWorkerChecks(unittest.TestCase):
     def test_schema_quota_groups_and_hide_markers(self):
         schema = (ROOT / "worker/schema.sql").read_text(encoding="utf-8")
         self.assertIn("group_name TEXT NOT NULL DEFAULT ''", schema)
+        self.assertIn("account_email TEXT NOT NULL DEFAULT ''", schema)
+        self.assertIn("CREATE TABLE IF NOT EXISTS user_items", schema)
         self.assertIn("is_hidden INTEGER NOT NULL DEFAULT 0", schema)
         self.assertIn("hidden_at TEXT", schema)
         self.assertIn("idx_items_hidden", schema)
+        self.assertIn("idx_user_items_fav", schema)
         self.assertIn("CREATE TABLE IF NOT EXISTS daily_quota", schema)
 
         db_src = (ROOT / "worker/src/db.js").read_text(encoding="utf-8")
@@ -70,7 +73,9 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "pruneExcludedItemsForSearch",
             "createGroup",
             "listGroupsWithCounts",
-            "custom_groups_json",
+            "customGroupsKey",
+            "getAccountsOverview",
+            "cloneSearchToAccount",
             "updateItemHidden",
             "total_hidden",
             "total_price_drops",
@@ -86,6 +91,9 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "/api/groups/mark-seen",
             "/api/items/",
             "/hidden",
+            "/clone",
+            "X-Radar-Account",
+            "resolveTargetAccount",
             "max_price",
             "checkAccessAuth",
             "ALLOWED_EMAILS",
@@ -109,6 +117,11 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "detectPlatform",
             "stepItemModal",
             "exportFavoritesCsv",
+            "accountSwitcher",
+            "viewingBanner",
+            "switchAccount",
+            "cloneCurrentSearch",
+            "X-Radar-Account",
         ):
             self.assertIn(marker, ui_src)
 

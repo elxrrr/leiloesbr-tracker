@@ -182,6 +182,95 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+export function normalizeAccountEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  return clean || "default";
+}
+
+export function defaultDisplayName(email) {
+  const local = String(email || "").split("@")[0].trim();
+  if (!local) return "Account";
+  const words = local
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  return words.join(" ") || "Account";
+}
+
+export function customGroupsKey(accountEmail) {
+  return `custom_groups_json:${normalizeAccountEmail(accountEmail)}`;
+}
+
+export function accountNameKey(accountEmail) {
+  return `account_name:${normalizeAccountEmail(accountEmail)}`;
+}
+
+export function getAccountCustomGroupsJson(settings, accountEmail) {
+  const scoped = settings?.[customGroupsKey(accountEmail)];
+  if (scoped !== undefined && scoped !== "") return scoped;
+  return "[]";
+}
+
+/**
+ * List all allowlisted accounts with search/new counts, putting the signed-in user first.
+ * @param {D1Database} db
+ * @param {string[]} allowedEmails
+ * @param {Record<string, string>} settings
+ * @param {string} meEmail
+ * @returns {Promise<Array<object>>}
+ */
+export async function getAccountsOverview(db, allowedEmails, settings, meEmail) {
+  const me = normalizeAccountEmail(meEmail);
+  const { results } = await db
+    .prepare(
+      `SELECT
+         s.account_email,
+         COUNT(DISTINCT s.id) AS search_count,
+         COUNT(DISTINCT CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_new = 1 AND si.is_active = 1 THEN si.piece_id END) AS new_count
+       FROM saved_searches s
+       LEFT JOIN search_items si ON si.search_id = s.id
+       LEFT JOIN user_items ui ON ui.piece_id = si.piece_id AND ui.account_email = s.account_email
+       GROUP BY s.account_email`
+    )
+    .all();
+
+  const statsMap = new Map();
+  for (const row of results || []) {
+    statsMap.set(normalizeAccountEmail(row.account_email), {
+      search_count: Number(row.search_count || 0),
+      new_count: Number(row.new_count || 0),
+    });
+  }
+
+  const ordered = [];
+  const seen = new Set();
+  const candidates = [me, ...(allowedEmails || []).map(normalizeAccountEmail)];
+  for (const email of candidates) {
+    if (!email || email === "default" || seen.has(email)) continue;
+    seen.add(email);
+    const customLabel = String(settings?.[accountNameKey(email)] || "").trim();
+    const stats = statsMap.get(email) || { search_count: 0, new_count: 0 };
+    ordered.push({
+      email,
+      label: customLabel || defaultDisplayName(email),
+      is_me: email === me,
+      search_count: stats.search_count,
+      new_count: stats.new_count,
+    });
+  }
+  if (ordered.length === 0) {
+    const stats = statsMap.get(me) || { search_count: 0, new_count: 0 };
+    ordered.push({
+      email: me,
+      label: defaultDisplayName(me),
+      is_me: true,
+      search_count: stats.search_count,
+      new_count: stats.new_count,
+    });
+  }
+  return ordered;
+}
+
 function chunkArray(arr, size) {
   const out = [];
   for (let i = 0; i < arr.length; i += size) {
@@ -256,36 +345,47 @@ export async function updateSettings(db, updates) {
 }
 
 /**
- * List all saved searches with live new/active/ended counts.
+ * List saved searches for one account with live new/active/ended/hidden counts.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @returns {Promise<Array<object>>}
  */
-export async function listSearchesWithCounts(db) {
+export async function listSearchesWithCounts(db, accountEmail) {
+  const acct = normalizeAccountEmail(accountEmail);
   const { results } = await db
     .prepare(
       `SELECT
          s.*,
-         COALESCE(SUM(CASE WHEN i.is_hidden = 0 AND si.is_new = 1 AND si.is_active = 1 THEN 1 ELSE 0 END), 0) AS new_count,
-         COALESCE(SUM(CASE WHEN i.is_hidden = 0 AND si.is_active = 1 THEN 1 ELSE 0 END), 0) AS active_count,
-         COALESCE(SUM(CASE WHEN i.is_hidden = 0 AND si.is_active = 0 THEN 1 ELSE 0 END), 0) AS ended_count,
-         COALESCE(SUM(CASE WHEN i.is_hidden = 1 THEN 1 ELSE 0 END), 0) AS hidden_count
+         COALESCE(SUM(CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_new = 1 AND si.is_active = 1 THEN 1 ELSE 0 END), 0) AS new_count,
+         COALESCE(SUM(CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_active = 1 THEN 1 ELSE 0 END), 0) AS active_count,
+         COALESCE(SUM(CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_active = 0 THEN 1 ELSE 0 END), 0) AS ended_count,
+         COALESCE(SUM(CASE WHEN COALESCE(ui.is_hidden, 0) = 1 THEN 1 ELSE 0 END), 0) AS hidden_count
        FROM saved_searches s
        LEFT JOIN search_items si ON si.search_id = s.id
-       LEFT JOIN items i ON i.piece_id = si.piece_id
+       LEFT JOIN user_items ui ON ui.piece_id = si.piece_id AND ui.account_email = ?1
+       WHERE s.account_email = ?1
        GROUP BY s.id
        ORDER BY s.created_at ASC, s.id ASC`
     )
+    .bind(acct)
     .all();
   return results || [];
 }
 
 /**
- * Fetch a single saved search by ID.
+ * Fetch a single saved search by ID (optionally scoped to accountEmail).
  * @param {D1Database} db
  * @param {number} id
+ * @param {string | null} [accountEmail]
  * @returns {Promise<object | null>}
  */
-export async function getSearchById(db, id) {
+export async function getSearchById(db, id, accountEmail = null) {
+  if (accountEmail) {
+    return await db
+      .prepare("SELECT * FROM saved_searches WHERE id = ?1 AND account_email = ?2")
+      .bind(id, normalizeAccountEmail(accountEmail))
+      .first();
+  }
   return await db
     .prepare("SELECT * FROM saved_searches WHERE id = ?1")
     .bind(id)
@@ -293,47 +393,67 @@ export async function getSearchById(db, id) {
 }
 
 /**
- * Get global sidebar badge counts (new arrivals, favorites, ending soon, price drops, total active, hidden).
+ * Get sidebar badge counts for one account (new arrivals, favorites, ending soon, price drops, total active, hidden).
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @returns {Promise<object>}
  */
-export async function getSummaryCounts(db) {
+export async function getSummaryCounts(db, accountEmail) {
+  const acct = normalizeAccountEmail(accountEmail);
   const now = nowIso();
   const in48h = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
 
   const [newRow, favRow, endingRow, allRow, hiddenRow, priceDropsRow] = await db.batch([
-    db.prepare(
-      `SELECT COUNT(DISTINCT si.piece_id) AS cnt
-       FROM search_items si
-       JOIN items i ON i.piece_id = si.piece_id
-       WHERE si.is_new = 1 AND si.is_active = 1 AND i.is_hidden = 0`
-    ),
-    db.prepare(`SELECT COUNT(*) AS cnt FROM items WHERE is_favorite = 1 AND is_hidden = 0`),
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT si.piece_id) AS cnt
+         FROM search_items si
+         JOIN saved_searches s ON s.id = si.search_id AND s.account_email = ?1
+         JOIN items i ON i.piece_id = si.piece_id
+         LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+         WHERE si.is_new = 1 AND si.is_active = 1 AND COALESCE(ui.is_hidden, 0) = 0`
+      )
+      .bind(acct),
+    db
+      .prepare(`SELECT COUNT(*) AS cnt FROM user_items WHERE account_email = ?1 AND is_favorite = 1 AND is_hidden = 0`)
+      .bind(acct),
     db
       .prepare(
         `SELECT COUNT(DISTINCT i.piece_id) AS cnt
          FROM items i
          JOIN search_items si ON si.piece_id = i.piece_id AND si.is_active = 1
-         WHERE i.is_hidden = 0 AND i.auction_at IS NOT NULL AND i.auction_at >= ?1 AND i.auction_at <= ?2`
+         JOIN saved_searches s ON s.id = si.search_id AND s.account_email = ?1
+         LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+         WHERE COALESCE(ui.is_hidden, 0) = 0 AND i.auction_at IS NOT NULL AND i.auction_at >= ?2 AND i.auction_at <= ?3`
       )
-      .bind(now, in48h),
-    db.prepare(
-      `SELECT COUNT(DISTINCT si.piece_id) AS cnt
-       FROM search_items si
-       JOIN items i ON i.piece_id = si.piece_id
-       WHERE si.is_active = 1 AND i.is_hidden = 0`
-    ),
-    db.prepare(`SELECT COUNT(*) AS cnt FROM items WHERE is_hidden = 1`),
-    db.prepare(
-      `SELECT COUNT(DISTINCT si.piece_id) AS cnt
-       FROM search_items si
-       JOIN items i ON i.piece_id = si.piece_id
-       WHERE si.is_active = 1
-         AND i.is_hidden = 0
-         AND i.previous_price_cents IS NOT NULL
-         AND i.price_cents IS NOT NULL
-         AND i.price_cents < i.previous_price_cents`
-    ),
+      .bind(acct, now, in48h),
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT si.piece_id) AS cnt
+         FROM search_items si
+         JOIN saved_searches s ON s.id = si.search_id AND s.account_email = ?1
+         JOIN items i ON i.piece_id = si.piece_id
+         LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+         WHERE si.is_active = 1 AND COALESCE(ui.is_hidden, 0) = 0`
+      )
+      .bind(acct),
+    db
+      .prepare(`SELECT COUNT(*) AS cnt FROM user_items WHERE account_email = ?1 AND is_hidden = 1`)
+      .bind(acct),
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT si.piece_id) AS cnt
+         FROM search_items si
+         JOIN saved_searches s ON s.id = si.search_id AND s.account_email = ?1
+         JOIN items i ON i.piece_id = si.piece_id
+         LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+         WHERE si.is_active = 1
+           AND COALESCE(ui.is_hidden, 0) = 0
+           AND i.previous_price_cents IS NOT NULL
+           AND i.price_cents IS NOT NULL
+           AND i.price_cents < i.previous_price_cents`
+      )
+      .bind(acct),
   ]);
 
   return {
@@ -391,9 +511,11 @@ export async function pruneExcludedItemsForSearch(db, search) {
   stmts.push(
     db.prepare(
       `DELETE FROM items
-       WHERE is_favorite = 0
-         AND is_hidden = 0
-         AND piece_id NOT IN (SELECT DISTINCT piece_id FROM search_items)`
+       WHERE NOT EXISTS (
+         SELECT 1 FROM user_items ui
+         WHERE ui.piece_id = items.piece_id AND (ui.is_favorite = 1 OR ui.is_hidden = 1)
+       )
+       AND piece_id NOT IN (SELECT DISTINCT piece_id FROM search_items)`
     )
   );
   const wm = await runBatched(db, stmts);
@@ -426,12 +548,14 @@ export function parseCustomGroups(rawJson) {
 }
 
 /**
- * Create an empty group persisted in settings.custom_groups_json so users can drag searches into it.
+ * Create an empty group persisted in account-scoped settings so users can drag searches into it.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {string} rawName
  * @returns {Promise<{ name: string }>}
  */
-export async function createGroup(db, rawName) {
+export async function createGroup(db, accountEmail, rawName) {
+  const acct = normalizeAccountEmail(accountEmail);
   const name = String(rawName || "").trim().slice(0, 60);
   if (!name) {
     const err = new Error("Group name is required");
@@ -439,8 +563,9 @@ export async function createGroup(db, rawName) {
     throw err;
   }
   const settings = await getSettings(db);
-  const existingCustom = parseCustomGroups(settings.custom_groups_json);
-  const allGroups = await listGroupsWithCounts(db, settings.custom_groups_json);
+  const scopedJson = getAccountCustomGroupsJson(settings, acct);
+  const existingCustom = parseCustomGroups(scopedJson);
+  const allGroups = await listGroupsWithCounts(db, acct, scopedJson);
   const exists = allGroups.find((g) => g.name.toLowerCase() === name.toLowerCase());
   if (exists) {
     return { name: exists.name };
@@ -451,33 +576,36 @@ export async function createGroup(db, rawName) {
     throw err;
   }
   existingCustom.push(name);
-  await updateSettings(db, { custom_groups_json: JSON.stringify(existingCustom) });
+  await updateSettings(db, { [customGroupsKey(acct)]: JSON.stringify(existingCustom) });
   return { name };
 }
 
 /**
- * List non-empty groups (plus empty custom groups) with deduplicated item counts.
+ * List non-empty groups (plus empty custom groups) for one account with deduplicated item counts.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {string} [customGroupsJson]
  * @returns {Promise<Array<object>>}
  */
-export async function listGroupsWithCounts(db, customGroupsJson = "") {
+export async function listGroupsWithCounts(db, accountEmail, customGroupsJson = "") {
+  const acct = normalizeAccountEmail(accountEmail);
   const { results } = await db
     .prepare(
       `SELECT
          TRIM(s.group_name) AS name,
          COUNT(DISTINCT s.id) AS search_count,
-         COUNT(DISTINCT CASE WHEN i.is_hidden = 0 AND si.is_new = 1 AND si.is_active = 1 THEN si.piece_id END) AS new_count,
-         COUNT(DISTINCT CASE WHEN i.is_hidden = 0 AND si.is_active = 1 THEN si.piece_id END) AS active_count,
-         COUNT(DISTINCT CASE WHEN i.is_hidden = 0 AND si.is_active = 0 THEN si.piece_id END) AS ended_count,
-         COUNT(DISTINCT CASE WHEN i.is_hidden = 1 THEN si.piece_id END) AS hidden_count
+         COUNT(DISTINCT CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_new = 1 AND si.is_active = 1 THEN si.piece_id END) AS new_count,
+         COUNT(DISTINCT CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_active = 1 THEN si.piece_id END) AS active_count,
+         COUNT(DISTINCT CASE WHEN COALESCE(ui.is_hidden, 0) = 0 AND si.is_active = 0 THEN si.piece_id END) AS ended_count,
+         COUNT(DISTINCT CASE WHEN COALESCE(ui.is_hidden, 0) = 1 THEN si.piece_id END) AS hidden_count
        FROM saved_searches s
        LEFT JOIN search_items si ON si.search_id = s.id
-       LEFT JOIN items i ON i.piece_id = si.piece_id
-       WHERE TRIM(COALESCE(s.group_name, '')) != ''
+       LEFT JOIN user_items ui ON ui.piece_id = si.piece_id AND ui.account_email = ?1
+       WHERE s.account_email = ?1 AND TRIM(COALESCE(s.group_name, '')) != ''
        GROUP BY TRIM(s.group_name)
        ORDER BY LOWER(TRIM(s.group_name)) ASC`
     )
+    .bind(acct)
     .all();
 
   const merged = [...(results || [])];
@@ -501,11 +629,13 @@ export async function listGroupsWithCounts(db, customGroupsJson = "") {
 }
 
 /**
- * Mark all new items across all searches in a group as seen.
+ * Mark all new items across all searches in a group (owned by accountEmail) as seen.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {string} groupName
  */
-export async function markGroupSeen(db, groupName) {
+export async function markGroupSeen(db, accountEmail, groupName) {
+  const acct = normalizeAccountEmail(accountEmail);
   const ts = nowIso();
   const cleanGroup = String(groupName || "").trim();
   if (!cleanGroup) return;
@@ -514,19 +644,23 @@ export async function markGroupSeen(db, groupName) {
       `UPDATE search_items
        SET is_new = 0, seen_at = ?1
        WHERE is_new = 1
-         AND search_id IN (SELECT id FROM saved_searches WHERE TRIM(COALESCE(group_name, '')) = ?2)`
+         AND search_id IN (
+           SELECT id FROM saved_searches WHERE account_email = ?2 AND TRIM(COALESCE(group_name, '')) = ?3
+         )`
     )
-    .bind(ts, cleanGroup)
+    .bind(ts, acct, cleanGroup)
     .run();
 }
 
 /**
- * Rename or ungroup all saved searches belonging to a group, and sync custom_groups_json.
+ * Rename or ungroup saved searches belonging to a group for one account.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {string} oldName
  * @param {string} newName
  */
-export async function renameGroup(db, oldName, newName) {
+export async function renameGroup(db, accountEmail, oldName, newName) {
+  const acct = normalizeAccountEmail(accountEmail);
   const ts = nowIso();
   const fromName = String(oldName || "").trim();
   const toName = String(newName || "").trim().slice(0, 60);
@@ -535,27 +669,29 @@ export async function renameGroup(db, oldName, newName) {
     .prepare(
       `UPDATE saved_searches
        SET group_name = ?1, updated_at = ?2
-       WHERE TRIM(COALESCE(group_name, '')) = ?3`
+       WHERE account_email = ?3 AND TRIM(COALESCE(group_name, '')) = ?4`
     )
-    .bind(toName, ts, fromName)
+    .bind(toName, ts, acct, fromName)
     .run();
 
   const settings = await getSettings(db);
-  const custom = parseCustomGroups(settings.custom_groups_json);
+  const custom = parseCustomGroups(getAccountCustomGroupsJson(settings, acct));
   const filtered = custom.filter((g) => g.toLowerCase() !== fromName.toLowerCase());
   if (toName && !filtered.some((g) => g.toLowerCase() === toName.toLowerCase())) {
     filtered.push(toName);
   }
-  await updateSettings(db, { custom_groups_json: JSON.stringify(filtered) });
+  await updateSettings(db, { [customGroupsKey(acct)]: JSON.stringify(filtered) });
 }
 
 /**
- * Create a saved search.
+ * Create a saved search for an account.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {object} payload
  * @returns {Promise<object>}
  */
-export async function createSearch(db, payload) {
+export async function createSearch(db, accountEmail, payload) {
+  const acct = normalizeAccountEmail(accountEmail);
   const countRow = await db
     .prepare("SELECT COUNT(*) AS cnt FROM saved_searches")
     .first();
@@ -587,10 +723,11 @@ export async function createSearch(db, payload) {
   const res = await db
     .prepare(
       `INSERT INTO saved_searches
-       (name, group_name, keyword, exclude_terms, uf, min_price, max_price, source, sort_mode, color, enabled, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
+       (account_email, name, group_name, keyword, exclude_terms, uf, min_price, max_price, source, sort_mode, color, enabled, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
     )
     .bind(
+      acct,
       name,
       groupName,
       keyword,
@@ -612,15 +749,40 @@ export async function createSearch(db, payload) {
 }
 
 /**
- * Update an existing saved search and immediately prune any previously stored items
- * that violate updated exclude_terms / price / UF filters.
+ * Clone an existing search (from any allowed account) into targetAccountEmail's own page.
+ * @param {D1Database} db
+ * @param {number} sourceSearchId
+ * @param {string} targetAccountEmail
+ * @returns {Promise<object | null>}
+ */
+export async function cloneSearchToAccount(db, sourceSearchId, targetAccountEmail) {
+  const source = await getSearchById(db, sourceSearchId);
+  if (!source) return null;
+  return await createSearch(db, targetAccountEmail, {
+    name: source.name,
+    group_name: source.group_name,
+    keyword: source.keyword,
+    exclude_terms: source.exclude_terms,
+    uf: source.uf,
+    min_price: source.min_price,
+    max_price: source.max_price,
+    source: source.source,
+    sort_mode: source.sort_mode,
+    color: source.color,
+    enabled: true,
+  });
+}
+
+/**
+ * Update an existing saved search belonging to accountEmail and prune any items violating updated filters.
  * @param {D1Database} db
  * @param {number} id
  * @param {object} payload
+ * @param {string | null} [accountEmail]
  * @returns {Promise<{ search: object, pruned_count: number, rowsRead: number, rowsWritten: number } | null>}
  */
-export async function updateSearch(db, id, payload) {
-  const existing = await getSearchById(db, id);
+export async function updateSearch(db, id, payload, accountEmail = null) {
+  const existing = await getSearchById(db, id, accountEmail);
   if (!existing) return null;
 
   const ts = nowIso();
@@ -694,21 +856,27 @@ export async function updateSearch(db, id, payload) {
 }
 
 /**
- * Delete a saved search and prune unreferenced non-favorite items.
+ * Delete a saved search owned by accountEmail and prune unreferenced non-favorite/non-hidden items.
  * @param {D1Database} db
  * @param {number} id
+ * @param {string | null} [accountEmail]
  */
-export async function deleteSearch(db, id) {
+export async function deleteSearch(db, id, accountEmail = null) {
+  const existing = await getSearchById(db, id, accountEmail);
+  if (!existing) return false;
   await db.batch([
     db.prepare("DELETE FROM search_items WHERE search_id = ?1").bind(id),
     db.prepare("DELETE FROM saved_searches WHERE id = ?1").bind(id),
     db.prepare(
       `DELETE FROM items
-       WHERE is_favorite = 0
-         AND is_hidden = 0
-         AND piece_id NOT IN (SELECT DISTINCT piece_id FROM search_items)`
+       WHERE NOT EXISTS (
+         SELECT 1 FROM user_items ui
+         WHERE ui.piece_id = items.piece_id AND (ui.is_favorite = 1 OR ui.is_hidden = 1)
+       )
+       AND piece_id NOT IN (SELECT DISTINCT piece_id FROM search_items)`
     ),
   ]);
+  return true;
 }
 
 /**
@@ -800,11 +968,13 @@ export async function syncSearch(env, search, triggerType = "manual", options = 
             `DELETE FROM items
              WHERE piece_id IN (
                SELECT i.piece_id FROM items i
-               WHERE i.is_favorite = 0
-                 AND i.is_hidden = 0
-                 AND NOT EXISTS (
-                   SELECT 1 FROM search_items si WHERE si.piece_id = i.piece_id AND si.is_active = 1
-                 )
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM user_items ui
+                 WHERE ui.piece_id = i.piece_id AND (ui.is_favorite = 1 OR ui.is_hidden = 1)
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM search_items si WHERE si.piece_id = i.piece_id AND si.is_active = 1
+               )
                ORDER BY i.last_seen_at ASC
                LIMIT ?1
              )`
@@ -1008,10 +1178,11 @@ export async function syncSearch(env, search, triggerType = "manual", options = 
       db
         .prepare(
           `INSERT INTO sync_logs
-           (trigger_type, search_id, search_name, fetched_count, new_count, price_changes, duration_ms, status, created_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'ok', ?8)`
+           (account_email, trigger_type, search_id, search_name, fetched_count, new_count, price_changes, duration_ms, status, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'ok', ?9)`
         )
         .bind(
+          normalizeAccountEmail(search.account_email),
           triggerType,
           search.id,
           search.name,
@@ -1089,10 +1260,17 @@ export async function syncSearch(env, search, triggerType = "manual", options = 
         db
           .prepare(
             `INSERT INTO sync_logs
-             (trigger_type, search_id, search_name, fetched_count, new_count, price_changes, duration_ms, status, error_message, created_at)
-             VALUES (?1, ?2, ?3, 0, 0, 0, 0, 'error', ?4, ?5)`
+             (account_email, trigger_type, search_id, search_name, fetched_count, new_count, price_changes, duration_ms, status, error_message, created_at)
+             VALUES (?1, ?2, ?3, ?4, 0, 0, 0, 0, 'error', ?5, ?6)`
           )
-          .bind(triggerType, search.id, search.name, message.slice(0, 400), ts),
+          .bind(
+            normalizeAccountEmail(search.account_email),
+            triggerType,
+            search.id,
+            search.name,
+            message.slice(0, 400),
+            ts
+          ),
       ]);
       const em = extractD1Meta(errBatch);
       await recordDailyQuota(db, {
@@ -1220,12 +1398,14 @@ export async function runScheduledSync(env) {
 }
 
 /**
- * Query tracked items for a view ('new', 'favorites', 'ending', 'price_drops', 'all', 'hidden', 'group', or 'search').
+ * Query tracked items for an account view ('new', 'favorites', 'ending', 'price_drops', 'all', 'hidden', 'group', or 'search').
  * @param {D1Database} db
  * @param {object} opts
  * @returns {Promise<Array<object>>}
  */
 export async function listItems(db, opts = {}) {
+  const acct = normalizeAccountEmail(opts.accountEmail);
+  const viewer = normalizeAccountEmail(opts.viewerEmail || opts.accountEmail);
   const view = String(opts.view || "new");
   const searchId = opts.searchId ? Number(opts.searchId) : null;
   const group = opts.group ? String(opts.group).trim() : "";
@@ -1242,19 +1422,19 @@ export async function listItems(db, opts = {}) {
     Number.isFinite(maxPriceRaw) && maxPriceRaw > 0 ? Math.round(maxPriceRaw * 100) : null;
 
   const where = [];
-  const binds = [];
-  let p = 1;
+  const binds = [acct, viewer];
+  let p = 3;
 
   if (view === "hidden") {
-    where.push("i.is_hidden = 1");
+    where.push("COALESCE(ui.is_hidden, 0) = 1");
   } else if (view === "favorites") {
-    where.push("i.is_favorite = 1 AND i.is_hidden = 0");
+    where.push("COALESCE(ui.is_favorite, 0) = 1 AND COALESCE(ui.is_hidden, 0) = 0");
   } else if (view === "group" && group) {
-    where.push(tab === "hidden" ? "i.is_hidden = 1" : "i.is_hidden = 0");
+    where.push(tab === "hidden" ? "COALESCE(ui.is_hidden, 0) = 1" : "COALESCE(ui.is_hidden, 0) = 0");
     where.push(`EXISTS (
       SELECT 1 FROM search_items si2
       JOIN saved_searches ss2 ON ss2.id = si2.search_id
-      WHERE si2.piece_id = i.piece_id AND TRIM(COALESCE(ss2.group_name, '')) = ?${p}
+      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND TRIM(COALESCE(ss2.group_name, '')) = ?${p}
       ${tab === "new" ? "AND si2.is_new = 1 AND si2.is_active = 1" : ""}
       ${tab === "active" ? "AND si2.is_active = 1" : ""}
       ${tab === "ended" ? "AND si2.is_active = 0" : ""}
@@ -1262,10 +1442,11 @@ export async function listItems(db, opts = {}) {
     binds.push(group);
     p++;
   } else if (view === "search" && searchId) {
-    where.push(tab === "hidden" ? "i.is_hidden = 1" : "i.is_hidden = 0");
+    where.push(tab === "hidden" ? "COALESCE(ui.is_hidden, 0) = 1" : "COALESCE(ui.is_hidden, 0) = 0");
     where.push(`EXISTS (
       SELECT 1 FROM search_items si2
-      WHERE si2.piece_id = i.piece_id AND si2.search_id = ?${p}
+      JOIN saved_searches ss2 ON ss2.id = si2.search_id
+      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND si2.search_id = ?${p}
       ${tab === "new" ? "AND si2.is_new = 1 AND si2.is_active = 1" : ""}
       ${tab === "active" ? "AND si2.is_active = 1" : ""}
       ${tab === "ended" ? "AND si2.is_active = 0" : ""}
@@ -1273,34 +1454,42 @@ export async function listItems(db, opts = {}) {
     binds.push(searchId);
     p++;
   } else if (view === "new") {
-    where.push("i.is_hidden = 0");
-    where.push(
-      `EXISTS (SELECT 1 FROM search_items si2 WHERE si2.piece_id = i.piece_id AND si2.is_new = 1 AND si2.is_active = 1)`
-    );
+    where.push("COALESCE(ui.is_hidden, 0) = 0");
+    where.push(`EXISTS (
+      SELECT 1 FROM search_items si2
+      JOIN saved_searches ss2 ON ss2.id = si2.search_id
+      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND si2.is_new = 1 AND si2.is_active = 1
+    )`);
   } else if (view === "ending") {
     const now = nowIso();
     const in48h = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-    where.push("i.is_hidden = 0");
-    where.push(
-      `EXISTS (SELECT 1 FROM search_items si2 WHERE si2.piece_id = i.piece_id AND si2.is_active = 1)`
-    );
+    where.push("COALESCE(ui.is_hidden, 0) = 0");
+    where.push(`EXISTS (
+      SELECT 1 FROM search_items si2
+      JOIN saved_searches ss2 ON ss2.id = si2.search_id
+      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND si2.is_active = 1
+    )`);
     where.push(`i.auction_at IS NOT NULL AND i.auction_at >= ?${p} AND i.auction_at <= ?${p + 1}`);
     binds.push(now, in48h);
     p += 2;
   } else if (view === "price_drops") {
-    where.push("i.is_hidden = 0");
+    where.push("COALESCE(ui.is_hidden, 0) = 0");
     where.push(
       "i.previous_price_cents IS NOT NULL AND i.price_cents IS NOT NULL AND i.price_cents < i.previous_price_cents"
     );
-    where.push(
-      `EXISTS (SELECT 1 FROM search_items si2 WHERE si2.piece_id = i.piece_id AND si2.is_active = 1)`
-    );
+    where.push(`EXISTS (
+      SELECT 1 FROM search_items si2
+      JOIN saved_searches ss2 ON ss2.id = si2.search_id
+      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND si2.is_active = 1
+    )`);
   } else {
     // 'all'
-    where.push("i.is_hidden = 0");
-    where.push(
-      `EXISTS (SELECT 1 FROM search_items si2 WHERE si2.piece_id = i.piece_id AND si2.is_active = 1)`
-    );
+    where.push("COALESCE(ui.is_hidden, 0) = 0");
+    where.push(`EXISTS (
+      SELECT 1 FROM search_items si2
+      JOIN saved_searches ss2 ON ss2.id = si2.search_id
+      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND si2.is_active = 1
+    )`);
   }
 
   if (uf) {
@@ -1310,7 +1499,7 @@ export async function listItems(db, opts = {}) {
   }
 
   if (q) {
-    where.push(`(LOWER(i.title) LIKE ?${p} OR LOWER(i.auction_house) LIKE ?${p} OR LOWER(i.notes) LIKE ?${p})`);
+    where.push(`(LOWER(i.title) LIKE ?${p} OR LOWER(i.auction_house) LIKE ?${p} OR LOWER(COALESCE(ui.notes, '')) LIKE ?${p})`);
     binds.push(`%${q.toLowerCase()}%`);
     p++;
   }
@@ -1323,10 +1512,12 @@ export async function listItems(db, opts = {}) {
 
   let orderBy =
     view === "hidden" || tab === "hidden"
-      ? "COALESCE(i.hidden_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
-      : view === "price_drops"
-        ? "COALESCE(i.price_changed_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
-        : "i.first_seen_at DESC, CAST(i.piece_id AS INTEGER) DESC";
+      ? "COALESCE(ui.hidden_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
+      : view === "favorites"
+        ? "COALESCE(ui.favorited_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
+        : view === "price_drops"
+          ? "COALESCE(i.price_changed_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
+          : "i.first_seen_at DESC, CAST(i.piece_id AS INTEGER) DESC";
   if (sort === "auction_soon") {
     orderBy = "CASE WHEN i.auction_at IS NULL THEN 1 ELSE 0 END ASC, i.auction_at ASC, i.first_seen_at DESC";
   } else if (sort === "price_asc") {
@@ -1343,10 +1534,24 @@ export async function listItems(db, opts = {}) {
   const sql = `
     SELECT
       i.*,
-      GROUP_CONCAT(s.id || '::' || s.name || '::' || s.color || '::' || si.is_new || '::' || si.is_active || '::' || TRIM(COALESCE(s.group_name, '')), '||') AS matched_searches_raw
+      COALESCE(ui.is_favorite, 0) AS is_favorite,
+      ui.favorited_at AS favorited_at,
+      COALESCE(ui.is_hidden, 0) AS is_hidden,
+      ui.hidden_at AS hidden_at,
+      COALESCE(ui.notes, '') AS notes,
+      ui.max_bid_cents AS max_bid_cents,
+      COALESCE(vui.is_favorite, 0) AS viewer_is_favorite,
+      GROUP_CONCAT(
+        CASE WHEN s.id IS NOT NULL
+          THEN s.id || '::' || s.name || '::' || s.color || '::' || si.is_new || '::' || si.is_active || '::' || TRIM(COALESCE(s.group_name, ''))
+        END,
+        '||'
+      ) AS matched_searches_raw
     FROM items i
+    LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+    LEFT JOIN user_items vui ON vui.piece_id = i.piece_id AND vui.account_email = ?2
     LEFT JOIN search_items si ON si.piece_id = i.piece_id
-    LEFT JOIN saved_searches s ON s.id = si.search_id
+    LEFT JOIN saved_searches s ON s.id = si.search_id AND s.account_email = ?1
     ${whereSql}
     GROUP BY i.piece_id
     ORDER BY ${orderBy}
@@ -1388,69 +1593,115 @@ export async function listItems(db, opts = {}) {
 }
 
 /**
- * Mark all new items in a saved search as seen.
+ * Mark all new items in a saved search (owned by accountEmail) as seen.
  * @param {D1Database} db
  * @param {number} searchId
+ * @param {string | null} [accountEmail]
  */
-export async function markSearchSeen(db, searchId) {
+export async function markSearchSeen(db, searchId, accountEmail = null) {
   const ts = nowIso();
-  await db
-    .prepare(
-      `UPDATE search_items SET is_new = 0, seen_at = ?1 WHERE search_id = ?2 AND is_new = 1`
-    )
-    .bind(ts, searchId)
-    .run();
-}
-
-/**
- * Mark all new items across all searches as seen.
- * @param {D1Database} db
- */
-export async function markAllSeen(db) {
-  const ts = nowIso();
-  await db
-    .prepare(`UPDATE search_items SET is_new = 0, seen_at = ?1 WHERE is_new = 1`)
-    .bind(ts)
-    .run();
-}
-
-/**
- * Toggle seen/new state for a single item (optionally scoped to a search).
- * @param {D1Database} db
- * @param {string} pieceId
- * @param {boolean} isNew
- * @param {number | null} searchId
- */
-export async function setItemSeenState(db, pieceId, isNew, searchId = null) {
-  const ts = nowIso();
-  if (searchId) {
+  if (accountEmail) {
     await db
       .prepare(
-        `UPDATE search_items SET is_new = ?1, seen_at = ?2 WHERE piece_id = ?3 AND search_id = ?4`
+        `UPDATE search_items
+         SET is_new = 0, seen_at = ?1
+         WHERE search_id = ?2
+           AND is_new = 1
+           AND search_id IN (SELECT id FROM saved_searches WHERE account_email = ?3)`
       )
-      .bind(isNew ? 1 : 0, isNew ? null : ts, pieceId, searchId)
+      .bind(ts, searchId, normalizeAccountEmail(accountEmail))
       .run();
   } else {
     await db
-      .prepare(`UPDATE search_items SET is_new = ?1, seen_at = ?2 WHERE piece_id = ?3`)
-      .bind(isNew ? 1 : 0, isNew ? null : ts, pieceId)
+      .prepare(
+        `UPDATE search_items SET is_new = 0, seen_at = ?1 WHERE search_id = ?2 AND is_new = 1`
+      )
+      .bind(ts, searchId)
       .run();
   }
 }
 
 /**
- * Update favorite, notes, and/or max_bid_cents on an item.
+ * Mark all new items across all searches owned by accountEmail as seen.
  * @param {D1Database} db
+ * @param {string} accountEmail
+ */
+export async function markAllSeen(db, accountEmail) {
+  const acct = normalizeAccountEmail(accountEmail);
+  const ts = nowIso();
+  await db
+    .prepare(
+      `UPDATE search_items
+       SET is_new = 0, seen_at = ?1
+       WHERE is_new = 1
+         AND search_id IN (SELECT id FROM saved_searches WHERE account_email = ?2)`
+    )
+    .bind(ts, acct)
+    .run();
+}
+
+/**
+ * Toggle seen/new state for a single item (scoped to searches owned by accountEmail).
+ * @param {D1Database} db
+ * @param {string} accountEmail
+ * @param {string} pieceId
+ * @param {boolean} isNew
+ * @param {number | null} searchId
+ */
+export async function setItemSeenState(db, accountEmail, pieceId, isNew, searchId = null) {
+  const acct = normalizeAccountEmail(accountEmail);
+  const ts = nowIso();
+  if (searchId) {
+    await db
+      .prepare(
+        `UPDATE search_items
+         SET is_new = ?1, seen_at = ?2
+         WHERE piece_id = ?3 AND search_id = ?4
+           AND search_id IN (SELECT id FROM saved_searches WHERE account_email = ?5)`
+      )
+      .bind(isNew ? 1 : 0, isNew ? null : ts, pieceId, searchId, acct)
+      .run();
+  } else {
+    await db
+      .prepare(
+        `UPDATE search_items
+         SET is_new = ?1, seen_at = ?2
+         WHERE piece_id = ?3
+           AND search_id IN (SELECT id FROM saved_searches WHERE account_email = ?4)`
+      )
+      .bind(isNew ? 1 : 0, isNew ? null : ts, pieceId, acct)
+      .run();
+  }
+}
+
+/**
+ * Update per-account favorite, notes, and/or max_bid_cents on an item in user_items.
+ * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {string} pieceId
  * @param {object} payload
  * @returns {Promise<object | null>}
  */
-export async function updateItemFavorite(db, pieceId, payload) {
-  const existing = await db
-    .prepare("SELECT * FROM items WHERE piece_id = ?1")
+export async function updateItemFavorite(db, accountEmail, pieceId, payload) {
+  const acct = normalizeAccountEmail(accountEmail);
+  const itemExists = await db
+    .prepare("SELECT piece_id FROM items WHERE piece_id = ?1")
     .bind(pieceId)
     .first();
-  if (!existing) return null;
+  if (!itemExists) return null;
+
+  const existing =
+    (await db
+      .prepare("SELECT * FROM user_items WHERE account_email = ?1 AND piece_id = ?2")
+      .bind(acct, pieceId)
+      .first()) || {
+      is_favorite: 0,
+      favorited_at: null,
+      is_hidden: 0,
+      hidden_at: null,
+      notes: "",
+      max_bid_cents: null,
+    };
 
   const ts = nowIso();
   const isFav =
@@ -1458,7 +1709,7 @@ export async function updateItemFavorite(db, pieceId, payload) {
       ? payload.is_favorite
         ? 1
         : 0
-      : existing.is_favorite;
+      : Number(existing.is_favorite || 0);
   const favoritedAt =
     payload.is_favorite !== undefined
       ? isFav
@@ -1466,7 +1717,7 @@ export async function updateItemFavorite(db, pieceId, payload) {
         : null
       : existing.favorited_at;
   const notes =
-    payload.notes !== undefined ? String(payload.notes).slice(0, 2000) : existing.notes;
+    payload.notes !== undefined ? String(payload.notes).slice(0, 2000) : existing.notes || "";
   const maxBidCents =
     payload.max_bid_cents !== undefined
       ? payload.max_bid_cents === null || payload.max_bid_cents === ""
@@ -1476,39 +1727,73 @@ export async function updateItemFavorite(db, pieceId, payload) {
 
   await db
     .prepare(
-      `UPDATE items
-       SET is_favorite = ?1, favorited_at = ?2, notes = ?3, max_bid_cents = ?4
-       WHERE piece_id = ?5`
+      `INSERT INTO user_items (account_email, piece_id, is_favorite, favorited_at, is_hidden, hidden_at, notes, max_bid_cents, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+       ON CONFLICT(account_email, piece_id) DO UPDATE SET
+         is_favorite = excluded.is_favorite,
+         favorited_at = excluded.favorited_at,
+         notes = excluded.notes,
+         max_bid_cents = excluded.max_bid_cents,
+         updated_at = excluded.updated_at`
     )
     .bind(
+      acct,
+      pieceId,
       isFav,
       favoritedAt,
+      Number(existing.is_hidden || 0),
+      existing.hidden_at || null,
       notes,
       Number.isFinite(maxBidCents) ? maxBidCents : null,
-      pieceId
+      ts
     )
     .run();
 
   return await db
-    .prepare("SELECT * FROM items WHERE piece_id = ?1")
-    .bind(pieceId)
+    .prepare(
+      `SELECT i.*,
+         COALESCE(ui.is_favorite, 0) AS is_favorite,
+         ui.favorited_at AS favorited_at,
+         COALESCE(ui.is_hidden, 0) AS is_hidden,
+         ui.hidden_at AS hidden_at,
+         COALESCE(ui.notes, '') AS notes,
+         ui.max_bid_cents AS max_bid_cents
+       FROM items i
+       LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+       WHERE i.piece_id = ?2`
+    )
+    .bind(acct, pieceId)
     .first();
 }
 
 /**
- * Hide ("not interested") or restore an item without removing it from DB
- * so future scrapes keep it hidden until restored.
+ * Hide ("not interested") or restore an item for a single account without affecting other accounts.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {string} pieceId
  * @param {boolean} isHidden
  * @returns {Promise<object | null>}
  */
-export async function updateItemHidden(db, pieceId, isHidden) {
-  const existing = await db
-    .prepare("SELECT * FROM items WHERE piece_id = ?1")
+export async function updateItemHidden(db, accountEmail, pieceId, isHidden) {
+  const acct = normalizeAccountEmail(accountEmail);
+  const itemExists = await db
+    .prepare("SELECT piece_id FROM items WHERE piece_id = ?1")
     .bind(pieceId)
     .first();
-  if (!existing) return null;
+  if (!itemExists) return null;
+
+  const existing =
+    (await db
+      .prepare("SELECT * FROM user_items WHERE account_email = ?1 AND piece_id = ?2")
+      .bind(acct, pieceId)
+      .first()) || {
+      is_favorite: 0,
+      favorited_at: null,
+      is_hidden: 0,
+      hidden_at: null,
+      notes: "",
+      max_bid_cents: null,
+    };
 
   const ts = nowIso();
   const hideFlag = isHidden ? 1 : 0;
@@ -1516,36 +1801,74 @@ export async function updateItemHidden(db, pieceId, isHidden) {
 
   const stmts = [
     db
-      .prepare(`UPDATE items SET is_hidden = ?1, hidden_at = ?2 WHERE piece_id = ?3`)
-      .bind(hideFlag, hiddenAt, pieceId),
+      .prepare(
+        `INSERT INTO user_items (account_email, piece_id, is_favorite, favorited_at, is_hidden, hidden_at, notes, max_bid_cents, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(account_email, piece_id) DO UPDATE SET
+           is_hidden = excluded.is_hidden,
+           hidden_at = excluded.hidden_at,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        acct,
+        pieceId,
+        Number(existing.is_favorite || 0),
+        existing.favorited_at || null,
+        hideFlag,
+        hiddenAt,
+        existing.notes || "",
+        existing.max_bid_cents ?? null,
+        ts
+      ),
   ];
   if (hideFlag === 1) {
     stmts.push(
       db
         .prepare(
-          `UPDATE search_items SET is_new = 0, seen_at = COALESCE(seen_at, ?1) WHERE piece_id = ?2 AND is_new = 1`
+          `UPDATE search_items
+           SET is_new = 0, seen_at = COALESCE(seen_at, ?1)
+           WHERE piece_id = ?2 AND is_new = 1
+             AND search_id IN (SELECT id FROM saved_searches WHERE account_email = ?3)`
         )
-        .bind(ts, pieceId)
+        .bind(ts, pieceId, acct)
     );
   }
   await db.batch(stmts);
 
   return await db
-    .prepare("SELECT * FROM items WHERE piece_id = ?1")
-    .bind(pieceId)
+    .prepare(
+      `SELECT i.*,
+         COALESCE(ui.is_favorite, 0) AS is_favorite,
+         ui.favorited_at AS favorited_at,
+         COALESCE(ui.is_hidden, 0) AS is_hidden,
+         ui.hidden_at AS hidden_at,
+         COALESCE(ui.notes, '') AS notes,
+         ui.max_bid_cents AS max_bid_cents
+       FROM items i
+       LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
+       WHERE i.piece_id = ?2`
+    )
+    .bind(acct, pieceId)
     .first();
 }
 
 /**
- * List recent sync logs.
+ * List recent sync logs for one account.
  * @param {D1Database} db
+ * @param {string} accountEmail
  * @param {number} limit
  * @returns {Promise<Array<object>>}
  */
-export async function listSyncLogs(db, limit = 40) {
+export async function listSyncLogs(db, accountEmail, limit = 40) {
+  const acct = normalizeAccountEmail(accountEmail);
   const { results } = await db
-    .prepare(`SELECT * FROM sync_logs ORDER BY id DESC LIMIT ?1`)
-    .bind(Math.min(100, Math.max(1, limit)))
+    .prepare(
+      `SELECT * FROM sync_logs
+       WHERE account_email = ?1
+          OR search_id IN (SELECT id FROM saved_searches WHERE account_email = ?1)
+       ORDER BY id DESC LIMIT ?2`
+    )
+    .bind(acct, Math.min(100, Math.max(1, limit)))
     .all();
   return results || [];
 }

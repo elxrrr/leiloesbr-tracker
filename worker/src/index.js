@@ -4,10 +4,14 @@
  */
 
 import {
+  accountNameKey,
   checkDailyQuota,
+  cloneSearchToAccount,
   createGroup,
   createSearch,
   deleteSearch,
+  getAccountCustomGroupsJson,
+  getAccountsOverview,
   getQuotaLimitsSnapshot,
   getSearchById,
   getSettings,
@@ -124,22 +128,25 @@ async function timingSafeEqualStr(a, b) {
 
 /**
  * Verify Cloudflare Zero Trust Access identity against ALLOWED_EMAILS / ALLOWED_EMAIL.
+ * Returns normalized viewer email and allowlisted accounts.
  * @param {Request} request
  * @param {object} env
  * @param {object} ctx
- * @returns {Promise<Response | null>}
+ * @returns {Promise<{ ok: boolean, email?: string, allowedEmails?: string[], response?: Response }>}
  */
 async function checkAccessAuth(request, env, ctx) {
-  if (env.REQUIRE_ACCESS !== "true") {
-    return null;
-  }
   const rawAllowed = String(env.ALLOWED_EMAILS || env.ALLOWED_EMAIL || "");
   const allowedList = rawAllowed
     .split(/[,;\s]+/)
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+
+  if (env.REQUIRE_ACCESS !== "true") {
+    const devList = allowedList.length > 0 ? allowedList : ["local@dev"];
+    return { ok: true, email: devList[0], allowedEmails: devList };
+  }
   if (allowedList.length === 0) {
-    return json({ error: "Access policy misconfigured" }, 403);
+    return { ok: false, response: json({ error: "Access policy misconfigured" }, 403) };
   }
 
   let cfEmail = "";
@@ -157,7 +164,7 @@ async function checkAccessAuth(request, env, ctx) {
       .toLowerCase();
   }
   if (!cfEmail) {
-    return json({ error: "Cloudflare Access required" }, 403);
+    return { ok: false, response: json({ error: "Cloudflare Access required" }, 403) };
   }
 
   let matched = false;
@@ -167,9 +174,17 @@ async function checkAccessAuth(request, env, ctx) {
     }
   }
   if (!matched) {
-    return json({ error: "Access denied" }, 403);
+    return { ok: false, response: json({ error: "Access denied" }, 403) };
   }
-  return null;
+  return { ok: true, email: cfEmail, allowedEmails: allowedList };
+}
+
+function resolveTargetAccount(url, request, auth) {
+  const raw =
+    url.searchParams.get("account") || request.headers.get("X-Radar-Account") || "";
+  const requested = String(raw).trim().toLowerCase();
+  if (!requested) return auth.email;
+  return auth.allowedEmails.includes(requested) ? requested : null;
 }
 
 /**
@@ -225,8 +240,8 @@ export default {
       }
 
       // Enforce Cloudflare Zero Trust Access on all app UI and API routes when enabled
-      const accessErr = await checkAccessAuth(request, env, ctx);
-      if (accessErr) return accessErr;
+      const auth = await checkAccessAuth(request, env, ctx);
+      if (!auth.ok) return auth.response;
 
       // Static UI routes
       if (method === "GET" && (path === "/" || path === "/index.html")) {
@@ -281,20 +296,31 @@ export default {
             estimatedReads: 500,
           });
           if (blocked) return blocked;
-          const [searches, groups, summary, usageSnap] = await Promise.all([
-            listSearchesWithCounts(env.DB),
-            listGroupsWithCounts(env.DB, settings.custom_groups_json),
-            getSummaryCounts(env.DB),
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
+          const customGroupsJson = getAccountCustomGroupsJson(settings, targetAccount);
+          const [searches, groups, summary, usageSnap, accounts] = await Promise.all([
+            listSearchesWithCounts(env.DB, targetAccount),
+            listGroupsWithCounts(env.DB, targetAccount, customGroupsJson),
+            getSummaryCounts(env.DB, targetAccount),
             getUsageSnapshot(env.DB),
+            getAccountsOverview(env.DB, auth.allowedEmails, settings, auth.email),
           ]);
           await recordDailyQuota(env.DB, { apiRequests: 1, rowsRead: 25, rowsWritten: 0 });
           const { passcode_hash, ...safeSettings } = settings;
           return json({
+            auth: {
+              me: auth.email,
+              viewing: targetAccount,
+              is_own_page: targetAccount === auth.email,
+              accounts,
+            },
             searches,
             groups,
             summary,
             settings: {
               ...safeSettings,
+              my_display_name: settings[accountNameKey(auth.email)] || "",
               passcode_enabled: Boolean(passcode_hash),
             },
             quota: usageSnap,
@@ -311,7 +337,11 @@ export default {
             estimatedReads: 1200,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const items = await listItems(env.DB, {
+            accountEmail: targetAccount,
+            viewerEmail: auth.email,
             view: url.searchParams.get("view") || "new",
             searchId: url.searchParams.get("search_id"),
             group: url.searchParams.get("group") || "",
@@ -336,7 +366,9 @@ export default {
             estimatedReads: 200,
           });
           if (blocked) return blocked;
-          await markAllSeen(env.DB);
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
+          await markAllSeen(env.DB, targetAccount);
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 5, rowsRead: 10 });
           return json({ ok: true });
         }
@@ -351,6 +383,8 @@ export default {
             estimatedReads: 10,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body || !String(body.name || "").trim()) {
@@ -358,7 +392,7 @@ export default {
           }
           let created;
           try {
-            created = await createGroup(env.DB, body.name);
+            created = await createGroup(env.DB, targetAccount, body.name);
           } catch (err) {
             if (err && err.status) return json({ error: err.message }, err.status);
             throw err;
@@ -377,12 +411,14 @@ export default {
             estimatedReads: 200,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body || !String(body.group || "").trim()) {
             return json({ error: "Group name is required" }, 400);
           }
-          await markGroupSeen(env.DB, body.group);
+          await markGroupSeen(env.DB, targetAccount, body.group);
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 5, rowsRead: 10 });
           return json({ ok: true });
         }
@@ -397,12 +433,14 @@ export default {
             estimatedReads: 50,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body || !String(body.old_name || "").trim()) {
             return json({ error: "old_name is required" }, 400);
           }
-          await renameGroup(env.DB, body.old_name, body.new_name ?? "");
+          await renameGroup(env.DB, targetAccount, body.old_name, body.new_name ?? "");
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 5, rowsRead: 10 });
           return json({ ok: true });
         }
@@ -417,6 +455,8 @@ export default {
             estimatedReads: 1500,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body || !String(body.keyword || "").trim()) {
@@ -424,7 +464,7 @@ export default {
           }
           let created;
           try {
-            created = await createSearch(env.DB, body);
+            created = await createSearch(env.DB, targetAccount, body);
           } catch (err) {
             if (err && err.status === 429) {
               return json({ error: err.message }, 429);
@@ -443,6 +483,8 @@ export default {
         const searchIdMatch = path.match(/^\/api\/searches\/(\d+)$/);
         if (searchIdMatch) {
           const id = Number(searchIdMatch[1]);
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           if (method === "PATCH") {
             const blocked = await guardEndpoint(env, {
               bucket: "write",
@@ -455,7 +497,7 @@ export default {
             const body = await readJsonBody(request);
             if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
             if (!body) return json({ error: "Invalid JSON body" }, 400);
-            const result = await updateSearch(env.DB, id, body);
+            const result = await updateSearch(env.DB, id, body, targetAccount);
             if (!result) return json({ error: "Search not found" }, 404);
             await recordDailyQuota(env.DB, {
               apiRequests: 1,
@@ -474,10 +516,39 @@ export default {
               estimatedReads: 400,
             });
             if (blocked) return blocked;
-            await deleteSearch(env.DB, id);
+            const deleted = await deleteSearch(env.DB, id, targetAccount);
+            if (!deleted) return json({ error: "Search not found" }, 404);
             await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 10, rowsRead: 20 });
             return json({ ok: true });
           }
+        }
+
+        // POST /api/searches/:id/clone (copy another account's search into the logged-in user's own page)
+        const cloneMatch = path.match(/^\/api\/searches\/(\d+)\/clone$/);
+        if (method === "POST" && cloneMatch) {
+          const blocked = await guardEndpoint(env, {
+            bucket: "write",
+            burstLimit: WRITE_BURST_LIMIT,
+            quotaKind: "write",
+            estimatedWrites: 200,
+            estimatedReads: 1500,
+          });
+          if (blocked) return blocked;
+          const sourceId = Number(cloneMatch[1]);
+          let cloned;
+          try {
+            cloned = await cloneSearchToAccount(env.DB, sourceId, auth.email);
+          } catch (err) {
+            if (err && err.status === 429) return json({ error: err.message }, 429);
+            throw err;
+          }
+          if (!cloned) return json({ error: "Search not found" }, 404);
+          const sync = await syncSearch(env, cloned, "clone", {
+            itemsPerFetch: Number(settings.items_per_fetch || 84),
+          });
+          await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 1, rowsRead: 5 });
+          const updatedSearch = await getSearchById(env.DB, cloned.id);
+          return json({ search: updatedSearch, sync }, 201);
         }
 
         // POST /api/searches/:id/refresh
@@ -492,12 +563,14 @@ export default {
             estimatedReads: 1500,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
 
           const id = Number(refreshMatch[1]);
-          const search = await getSearchById(env.DB, id);
+          const search = await getSearchById(env.DB, id, targetAccount);
           if (!search) return json({ error: "Search not found" }, 404);
 
-          // ?force=1 skips only the 30s per-search cooldown (never burst or daily limits)
+          // ?force=1 skips only the 15s per-search cooldown (never burst or daily limits)
           const force = url.searchParams.get("force") === "1";
           if (!force && search.last_synced_at) {
             const elapsedMs = Date.now() - new Date(search.last_synced_at).getTime();
@@ -537,8 +610,10 @@ export default {
             estimatedReads: 100,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const id = Number(markSeenMatch[1]);
-          await markSearchSeen(env.DB, id);
+          await markSearchSeen(env.DB, id, targetAccount);
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 5, rowsRead: 5 });
           return json({ ok: true });
         }
@@ -554,11 +629,13 @@ export default {
             estimatedReads: 20,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const pieceId = decodeURIComponent(favMatch[1]);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body) return json({ error: "Invalid JSON body" }, 400);
-          const item = await updateItemFavorite(env.DB, pieceId, body);
+          const item = await updateItemFavorite(env.DB, targetAccount, pieceId, body);
           if (!item) return json({ error: "Item not found" }, 404);
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 1, rowsRead: 2 });
           return json({ item });
@@ -575,13 +652,15 @@ export default {
             estimatedReads: 20,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const pieceId = decodeURIComponent(hideMatch[1]);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body || body.is_hidden === undefined) {
             return json({ error: "is_hidden is required" }, 400);
           }
-          const item = await updateItemHidden(env.DB, pieceId, Boolean(body.is_hidden));
+          const item = await updateItemHidden(env.DB, targetAccount, pieceId, Boolean(body.is_hidden));
           if (!item) return json({ error: "Item not found" }, 404);
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: 2, rowsRead: 2 });
           return json({ item });
@@ -598,11 +677,14 @@ export default {
             estimatedReads: 20,
           });
           if (blocked) return blocked;
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
           const pieceId = decodeURIComponent(itemSeenMatch[1]);
           const body = await readJsonBody(request);
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           await setItemSeenState(
             env.DB,
+            targetAccount,
             pieceId,
             Boolean(body?.is_new),
             body?.search_id ? Number(body.search_id) : null
@@ -625,6 +707,9 @@ export default {
           if (body?.__tooLarge) return json({ error: "Payload too large" }, 413);
           if (!body) return json({ error: "Invalid JSON body" }, 400);
           const updates = {};
+          if (body.display_name !== undefined) {
+            updates[accountNameKey(auth.email)] = String(body.display_name || "").trim().slice(0, 32);
+          }
           if (body.auto_sync_enabled !== undefined) {
             updates.auto_sync_enabled = body.auto_sync_enabled ? "true" : "false";
           }
@@ -645,7 +730,9 @@ export default {
           } else if (body.new_passcode) {
             updates.passcode_hash = await sha256Hex(String(body.new_passcode));
           }
-          await updateSettings(env.DB, updates);
+          if (Object.keys(updates).length > 0) {
+            await updateSettings(env.DB, updates);
+          }
           await recordDailyQuota(env.DB, { apiRequests: 1, writeOps: 1, rowsWritten: Object.keys(updates).length, rowsRead: 5 });
           return json({ ok: true });
         }
@@ -660,7 +747,9 @@ export default {
             estimatedReads: 100,
           });
           if (blocked) return blocked;
-          const logs = await listSyncLogs(env.DB, 40);
+          const targetAccount = resolveTargetAccount(url, request, auth);
+          if (!targetAccount) return json({ error: "Account not authorized" }, 403);
+          const logs = await listSyncLogs(env.DB, targetAccount, 40);
           await recordDailyQuota(env.DB, { apiRequests: 1, rowsRead: logs.length, rowsWritten: 0 });
           return json({ logs });
         }

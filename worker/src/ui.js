@@ -1330,6 +1330,90 @@ export function renderAppHtml() {
     }
     html[data-platform="android"][data-theme="dark"] .btn-primary { color: #0a305f; }
 
+    /* Account Switcher & Viewing Banner */
+    .account-switcher {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+      gap: 4px;
+      background: var(--surface-2);
+    }
+    .account-tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-width: 0;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+    .account-tab:hover { background: var(--surface-hover); color: var(--text); }
+    .account-tab.active {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--accent);
+      box-shadow: var(--shadow-sm);
+    }
+    .account-tab-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .account-you-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      opacity: 0.72;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .account-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    html[data-platform="android"] .account-tab { border-radius: 999px; }
+    html[data-platform="windows"] .account-tab { border-radius: 6px; }
+
+    .viewing-banner {
+      margin: 14px 24px 0;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(37, 99, 235, 0.24);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .viewing-banner.unlocked {
+      background: var(--warn-soft);
+      border-color: rgba(217, 119, 6, 0.3);
+    }
+    .viewing-banner-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .fav-btn.viewer-saved {
+      color: var(--fav);
+      border-color: rgba(225, 29, 72, 0.4);
+      background: var(--fav-soft);
+    }
+
     /* Mobile / Narrow Window fallback */
     .mobile-menu-btn { display: none; }
     @media (max-width: 900px) {
@@ -1362,6 +1446,8 @@ export function renderAppHtml() {
         </div>
       </div>
 
+      <div class="account-switcher" id="accountSwitcher" style="display:none"></div>
+
       <div class="sidebar-scroll">
         <div class="nav-section-label">Overview</div>
         <button class="nav-item active" data-view="new" onclick="selectView('new')">
@@ -1391,7 +1477,7 @@ export function renderAppHtml() {
 
         <div class="nav-section-label" style="margin-top:10px;">
           <span>Saved Searches</span>
-          <div style="display:flex;gap:4px;">
+          <div id="savedSearchCtas" style="display:flex;gap:4px;">
             <button class="btn-new-group" onclick="openGroupModal()" title="Create a new group">+ Group</button>
             <button class="btn-new-search" onclick="openSearchModal()" title="Create a new saved search">+ New</button>
           </div>
@@ -1430,6 +1516,7 @@ export function renderAppHtml() {
             <span class="pill" id="metaFilterPill" style="display:none"></span>
           </div>
           <div class="topbar-actions">
+            <button class="btn btn-sm" id="cloneSearchBtn" style="display:none" onclick="cloneCurrentSearch()">⊕ Copy to My Searches</button>
             <button class="btn btn-sm" id="exportFavBtn" style="display:none" onclick="exportFavoritesCsv()">⬇ Export CSV</button>
             <button class="btn btn-sm" id="refreshCurrentBtn" style="display:none" onclick="refreshCurrentSearch()">↻ Refresh Search</button>
             <button class="btn btn-sm" id="markSeenBtn" style="display:none" onclick="markCurrentSeen()">✓ Mark All Seen</button>
@@ -1466,6 +1553,8 @@ export function renderAppHtml() {
           </div>
         </div>
       </header>
+
+      <div class="viewing-banner" id="viewingBanner" style="display:none"></div>
 
       <section class="content" id="contentArea">
         <div class="empty-box"><h2>Loading...</h2></div>
@@ -1610,6 +1699,10 @@ export function renderAppHtml() {
         <div class="modal-body">
           <div class="form-grid">
             <div class="form-field full">
+              <label for="stDisplayName">My Display Name</label>
+              <input id="stDisplayName" class="input" maxlength="32" placeholder="Optional nickname shown in account switcher" />
+            </div>
+            <div class="form-field full">
               <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
                 <input type="checkbox" id="stAutoEnabled" /> Enable Automatic Background Refresh (Cloudflare Cron)
               </label>
@@ -1706,6 +1799,11 @@ export function renderAppHtml() {
       settings: {},
       quota: null,
       items: [],
+      me: "",
+      viewingAccount: "",
+      isOwnPage: true,
+      accounts: [],
+      editOtherUnlocked: false,
       modalPieceId: null,
       selectedColor: COLORS[0],
       passcode: localStorage.getItem("lbr_passcode") || "",
@@ -1829,11 +1927,19 @@ export function renderAppHtml() {
       return url.replace("/img_m/", "/img_g/");
     }
 
+    function canEditCurrentPage() {
+      return state.isOwnPage || state.editOtherUnlocked;
+    }
+
     async function api(path, options) {
       var opts = options || {};
       var headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      var targetAcct = opts.account !== undefined ? opts.account : state.viewingAccount;
+      if (targetAcct) headers["X-Radar-Account"] = targetAcct;
       if (state.passcode) headers["X-App-Passcode"] = state.passcode;
-      var res = await fetch(path, Object.assign({}, opts, { headers: headers }));
+      var fetchOpts = Object.assign({}, opts, { headers: headers });
+      delete fetchOpts.account;
+      var res = await fetch(path, fetchOpts);
       if (res.status === 401) {
         document.getElementById("lockModal").classList.add("open");
         throw new Error("Passcode required");
@@ -1853,14 +1959,97 @@ export function renderAppHtml() {
       bootstrap();
     }
 
+    function getViewingAccountInfo() {
+      return (state.accounts || []).find(function(a) { return a.email === state.viewingAccount; }) || null;
+    }
+
+    function renderAccountSwitcher() {
+      var el = document.getElementById("accountSwitcher");
+      if (!el) return;
+      var list = state.accounts || [];
+      if (list.length <= 1) {
+        el.style.display = "none";
+        el.innerHTML = "";
+        return;
+      }
+      el.style.display = "grid";
+      el.innerHTML = list.map(function(acct) {
+        var active = acct.email === state.viewingAccount;
+        var enc = encArg(acct.email);
+        return '<button type="button" class="account-tab' + (active ? ' active' : '') + '" title="' + esc(acct.email) + '" onclick="switchAccountEnc(\'' + enc + '\')">' +
+          '<span class="account-tab-label">' + esc(acct.label) + '</span>' +
+          (acct.is_me ? '<span class="account-you-tag">You</span>' : '') +
+          (acct.new_count > 0 ? '<span class="account-badge">' + acct.new_count + '</span>' : '') +
+        '</button>';
+      }).join("");
+    }
+
+    function renderViewingBanner() {
+      var banner = document.getElementById("viewingBanner");
+      if (!banner) return;
+      if (state.isOwnPage || !state.viewingAccount) {
+        banner.style.display = "none";
+        banner.innerHTML = "";
+        return;
+      }
+      var acct = getViewingAccountInfo();
+      var label = acct ? acct.label : state.viewingAccount;
+      var unlocked = state.editOtherUnlocked;
+      banner.className = "viewing-banner" + (unlocked ? " unlocked" : "");
+      banner.style.display = "flex";
+      banner.innerHTML =
+        '<div>' +
+          '<b>Viewing ' + esc(label) + '\'s page</b> · ' +
+          (unlocked
+            ? 'Editing unlocked (changes affect ' + esc(label) + '\'s lists)'
+            : 'Read-only mode (❤️ saves lots to your own Favorites)') +
+        '</div>' +
+        '<div class="viewing-banner-actions">' +
+          '<button type="button" class="btn btn-sm" onclick="toggleEditOther()">' + (unlocked ? '🔒 Lock Read-Only' : '🔓 Unlock Editing') + '</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" onclick="switchAccount(\'\')">← Back to My Page</button>' +
+        '</div>';
+    }
+
+    function switchAccountEnc(enc) {
+      switchAccount(decodeURIComponent(enc));
+    }
+
+    function switchAccount(email) {
+      var next = email || state.me || "";
+      if (next === state.viewingAccount && state.isOwnPage === (next === state.me)) return;
+      state.viewingAccount = next;
+      state.editOtherUnlocked = false;
+      state.view = "new";
+      state.searchId = null;
+      state.groupName = null;
+      bootstrap();
+    }
+
+    function toggleEditOther() {
+      state.editOtherUnlocked = !state.editOtherUnlocked;
+      renderViewingBanner();
+      renderSidebar();
+      updateHeader();
+      renderItems();
+    }
+
     async function bootstrap() {
       try {
         var data = await api("/api/bootstrap");
+        if (data.auth) {
+          state.me = data.auth.me || "";
+          state.viewingAccount = data.auth.viewing || state.me;
+          state.isOwnPage = Boolean(data.auth.is_own_page);
+          if (state.isOwnPage) state.editOtherUnlocked = false;
+          state.accounts = data.auth.accounts || [];
+        }
         state.searches = data.searches || [];
         state.groups = data.groups || [];
         state.summary = data.summary || state.summary;
         state.settings = data.settings || {};
         state.quota = data.quota || state.quota;
+        renderAccountSwitcher();
+        renderViewingBanner();
         renderSidebar();
         updateHeader();
         await loadItems();
@@ -2052,14 +2241,18 @@ export function renderAppHtml() {
 
     function renderSearchRowHtml(sr, isChild) {
       var active = state.view === "search" && state.searchId === sr.id;
+      var editable = canEditCurrentPage();
       var metaParts = [sr.keyword];
       if (sr.uf && sr.uf !== "*") metaParts.push(sr.uf);
       if (sr.max_price) metaParts.push("<= R$" + sr.max_price);
       if (sr.source === "pos") metaParts.push("Pós");
-      return '<div class="search-row' + (isChild ? ' group-child-row' : '') + '" draggable="true" ondragstart="onSearchDragStart(event, ' + sr.id + ')" ondragend="onSearchDragEnd(event)">' +
+      var dragAttr = editable
+        ? ' draggable="true" ondragstart="onSearchDragStart(event, ' + sr.id + ')" ondragend="onSearchDragEnd(event)"'
+        : '';
+      return '<div class="search-row' + (isChild ? ' group-child-row' : '') + '"' + dragAttr + '>' +
         '<button class="nav-item' + (active ? ' active' : '') + '" onclick="selectSearch(' + sr.id + ')">' +
           '<span class="nav-left">' +
-            '<span class="drag-grip" title="Drag into a group">⋮⋮</span>' +
+            (editable ? '<span class="drag-grip" title="Drag into a group">⋮⋮</span>' : '') +
             '<span class="search-dot" style="background:' + esc(sr.color) + '"></span>' +
             '<span class="nav-text">' +
               '<div class="nav-name">' + esc(sr.name) + '</div>' +
@@ -2071,15 +2264,18 @@ export function renderAppHtml() {
             (sr.new_count > 0 ? '<span class="badge-new">' + sr.new_count + '</span>' : '<span class="badge-count">' + (sr.active_count || 0) + '</span>') +
           '</span>' +
         '</button>' +
-        '<div class="search-hover-actions">' +
-          '<button class="icon-btn-xs" title="Refresh" onclick="refreshOneSearch(' + sr.id + ', event)">↻</button>' +
-          '<button class="icon-btn-xs" title="Edit" onclick="openSearchModal(' + sr.id + ', event)">✎</button>' +
-        '</div>' +
+        (editable
+          ? '<div class="search-hover-actions">' +
+              '<button class="icon-btn-xs" title="Refresh" onclick="refreshOneSearch(' + sr.id + ', event)">↻</button>' +
+              '<button class="icon-btn-xs" title="Edit" onclick="openSearchModal(' + sr.id + ', event)">✎</button>' +
+            '</div>'
+          : '') +
       '</div>';
     }
 
     function renderGroupBlockHtml(gName, children) {
       var grpStats = state.groups.find(function(x) { return x.name === gName; }) || {};
+      var editable = canEditCurrentPage();
       var isCollapsed = Boolean(state.collapsedGroups[gName]);
       var isActiveGroup = state.view === "group" && state.groupName === gName;
       var enc = encArg(gName);
@@ -2087,9 +2283,12 @@ export function renderAppHtml() {
       var actCnt = Number(grpStats.active_count || 0);
       var childrenHtml = children.length > 0
         ? children.map(function(ch) { return renderSearchRowHtml(ch, true); }).join("")
-        : '<div class="group-empty-hint">Drag searches here</div>';
+        : '<div class="group-empty-hint">' + (editable ? 'Drag searches here' : 'Empty group') + '</div>';
+      var dropAttrs = editable
+        ? ' ondragover="onGroupDragOver(event)" ondragleave="onGroupDragLeave(event)" ondrop="onGroupDrop(event, \'' + enc + '\')"'
+        : '';
 
-      return '<div class="group-block" ondragover="onGroupDragOver(event)" ondragleave="onGroupDragLeave(event)" ondrop="onGroupDrop(event, \'' + enc + '\')">' +
+      return '<div class="group-block"' + dropAttrs + '>' +
         '<div class="group-row">' +
           '<button type="button" class="group-toggle" title="' + (isCollapsed ? 'Expand group' : 'Collapse group') + '" onclick="toggleGroupCollapseEnc(\'' + enc + '\', event)">' +
             (isCollapsed ? '+' : '−') +
@@ -2102,10 +2301,12 @@ export function renderAppHtml() {
               (newCnt > 0 ? '<span class="badge-new">' + newCnt + '</span>' : '<span class="badge-count">' + actCnt + '</span>') +
             '</span>' +
           '</button>' +
-          '<div class="search-hover-actions">' +
-            '<button class="icon-btn-xs" title="Add search to group" onclick="openGroupNewSearchEnc(\'' + enc + '\', event)">+</button>' +
-            '<button class="icon-btn-xs" title="Rename / Ungroup" onclick="renameGroupEnc(\'' + enc + '\', event)">✎</button>' +
-          '</div>' +
+          (editable
+            ? '<div class="search-hover-actions">' +
+                '<button class="icon-btn-xs" title="Add search to group" onclick="openGroupNewSearchEnc(\'' + enc + '\', event)">+</button>' +
+                '<button class="icon-btn-xs" title="Rename / Ungroup" onclick="renameGroupEnc(\'' + enc + '\', event)">✎</button>' +
+              '</div>'
+            : '') +
         '</div>' +
         '<div class="group-children' + (isCollapsed ? ' collapsed' : '') + '">' +
           childrenHtml +
@@ -2114,6 +2315,12 @@ export function renderAppHtml() {
     }
 
     function renderSidebar() {
+      var editable = canEditCurrentPage();
+      var ctasEl = document.getElementById("savedSearchCtas");
+      if (ctasEl) ctasEl.style.display = editable ? "flex" : "none";
+      var refAllEl = document.getElementById("refreshAllBtn");
+      if (refAllEl) refAllEl.style.display = editable ? "inline-flex" : "none";
+
       var s = state.summary;
       var cntNew = document.getElementById("cntNew");
       cntNew.textContent = s.total_new || 0;
@@ -2142,7 +2349,9 @@ export function renderAppHtml() {
 
       var list = document.getElementById("savedSearchesList");
       if (state.searches.length === 0 && state.groups.length === 0) {
-        list.innerHTML = '<div style="padding:10px;font-size:12.5px;color:var(--text-subtle);">No saved searches yet. Click <b>+ New</b> to start tracking!</div>';
+        list.innerHTML = '<div style="padding:10px;font-size:12.5px;color:var(--text-subtle);">' +
+          (editable ? 'No saved searches yet. Click <b>+ New</b> to start tracking!' : 'No saved searches on this page yet.') +
+          '</div>';
         return;
       }
 
@@ -2182,6 +2391,7 @@ export function renderAppHtml() {
     }
 
     function updateHeader() {
+      var editable = canEditCurrentPage();
       var titleEl = document.getElementById("viewTitle");
       var syncPill = document.getElementById("metaSyncPill");
       var totalPill = document.getElementById("metaTotalPill");
@@ -2191,6 +2401,7 @@ export function renderAppHtml() {
       var markBtn = document.getElementById("markSeenBtn");
       var editBtn = document.getElementById("editSearchBtn");
       var exportFavBtn = document.getElementById("exportFavBtn");
+      var cloneBtn = document.getElementById("cloneSearchBtn");
 
       syncPill.style.display = "none";
       totalPill.style.display = "none";
@@ -2199,6 +2410,7 @@ export function renderAppHtml() {
       refreshBtn.style.display = "none";
       markBtn.style.display = "none";
       editBtn.style.display = "none";
+      if (cloneBtn) cloneBtn.style.display = (!state.isOwnPage && state.view === "search") ? "inline-flex" : "none";
       if (exportFavBtn) exportFavBtn.style.display = state.view === "favorites" ? "inline-flex" : "none";
 
       if (state.view === "group") {
@@ -2221,11 +2433,13 @@ export function renderAppHtml() {
           b.classList.toggle("active", b.getAttribute("data-tab") === state.searchTab);
         });
 
-        refreshBtn.textContent = "↻ Refresh Group";
-        refreshBtn.style.display = "inline-flex";
-        editBtn.textContent = "✎ Rename Group";
-        editBtn.style.display = "inline-flex";
-        if ((grp.new_count || 0) > 0) markBtn.style.display = "inline-flex";
+        if (editable) {
+          refreshBtn.textContent = "↻ Refresh Group";
+          refreshBtn.style.display = "inline-flex";
+          editBtn.textContent = "✎ Rename Group";
+          editBtn.style.display = "inline-flex";
+          if ((grp.new_count || 0) > 0) markBtn.style.display = "inline-flex";
+        }
       } else if (state.view === "search") {
         var sr = state.searches.find(function(x) { return x.id === state.searchId; });
         if (!sr) {
@@ -2257,11 +2471,13 @@ export function renderAppHtml() {
           b.classList.toggle("active", b.getAttribute("data-tab") === state.searchTab);
         });
 
-        refreshBtn.textContent = "↻ Refresh Search";
-        refreshBtn.style.display = "inline-flex";
-        editBtn.textContent = "✎ Edit";
-        editBtn.style.display = "inline-flex";
-        if ((sr.new_count || 0) > 0) markBtn.style.display = "inline-flex";
+        if (editable) {
+          refreshBtn.textContent = "↻ Refresh Search";
+          refreshBtn.style.display = "inline-flex";
+          editBtn.textContent = "✎ Edit";
+          editBtn.style.display = "inline-flex";
+          if ((sr.new_count || 0) > 0) markBtn.style.display = "inline-flex";
+        }
       } else {
         var titles = {
           new: "New Arrivals",
@@ -2272,7 +2488,7 @@ export function renderAppHtml() {
           hidden: "Hidden / Archived"
         };
         titleEl.textContent = titles[state.view] || "Items";
-        if (state.view === "new" && state.summary.total_new > 0) {
+        if (editable && state.view === "new" && state.summary.total_new > 0) {
           markBtn.style.display = "inline-flex";
         }
       }
@@ -2346,12 +2562,21 @@ export function renderAppHtml() {
 
     function renderItems() {
       var area = document.getElementById("contentArea");
+      var editable = canEditCurrentPage();
       if (state.searches.length === 0 && state.view !== "favorites" && state.view !== "hidden") {
+        var acctInfo = getViewingAccountInfo();
+        var acctLabel = acctInfo ? acctInfo.label : "your account";
         area.innerHTML =
           '<div class="empty-box">' +
-            '<h2>Welcome to LeilõesBR Radar</h2>' +
-            '<p>Add your first saved keyword search (like <b>relogio</b>, <b>prata</b>, or <b>porcelana</b>) to track matching lots, auction dates, prices, and new arrivals automatically.</p>' +
-            '<button class="btn btn-primary" onclick="openSearchModal()">+ Create First Saved Search</button>' +
+            '<h2>' + (state.isOwnPage ? 'Welcome to LeilõesBR Radar' : esc(acctLabel) + '\'s Page') + '</h2>' +
+            '<p>' +
+              (editable
+                ? 'Add your first saved keyword search (like <b>relogio</b>, <b>prata</b>, or <b>porcelana</b>) to track matching lots, auction dates, prices, and new arrivals automatically.'
+                : 'No saved searches on ' + esc(acctLabel) + '\'s page yet. Switch back to your own page or browse their Favorites when items are added.') +
+            '</p>' +
+            (editable
+              ? '<button class="btn btn-primary" onclick="openSearchModal()">+ Create First Saved Search</button>'
+              : '<button class="btn btn-primary" onclick="switchAccount(\'\')">← Back to My Page</button>') +
           '</div>';
         return;
       }
@@ -2387,6 +2612,12 @@ export function renderAppHtml() {
         return '<span class="match-chip" style="border-left:3px solid ' + esc(m.color) + '">' + esc(m.name) + '</span>';
       }).join("");
 
+      var editable = canEditCurrentPage();
+      var saveForViewerOnly = !editable;
+      var favActive = saveForViewerOnly ? Boolean(item.viewer_is_favorite) : Boolean(item.is_favorite);
+      var favTitle = saveForViewerOnly
+        ? (favActive ? "Saved in your Favorites (click to remove)" : "Save to My Favorites")
+        : "Toggle Favorite";
       var isHidden = Number(item.is_hidden || 0) === 1;
       var hideIcon = isHidden
         ? '↩'
@@ -2401,11 +2632,13 @@ export function renderAppHtml() {
             priceDeltaHtml +
           '</div>' +
           '<div class="card-actions-tr">' +
-            '<button class="hide-btn' + (isHidden ? ' restore' : '') + '" title="' + (isHidden ? 'Restore item' : 'Not interested (Hide)') + '" onclick="toggleHidden(\'' + esc(item.piece_id) + '\', ' + (isHidden ? 'false' : 'true') + ', event)">' +
-              hideIcon +
-            '</button>' +
-            '<button class="fav-btn' + (item.is_favorite ? ' active' : '') + '" title="Toggle Favorite" onclick="toggleFavorite(\'' + esc(item.piece_id) + '\', event)">' +
-              (item.is_favorite ? '♥' : '♡') +
+            (editable
+              ? '<button class="hide-btn' + (isHidden ? ' restore' : '') + '" title="' + (isHidden ? 'Restore item' : 'Not interested (Hide)') + '" onclick="toggleHidden(\'' + esc(item.piece_id) + '\', ' + (isHidden ? 'false' : 'true') + ', event)">' +
+                  hideIcon +
+                '</button>'
+              : '') +
+            '<button class="fav-btn' + (favActive ? (saveForViewerOnly ? ' active viewer-saved' : ' active') : '') + '" title="' + favTitle + '" onclick="toggleFavorite(\'' + esc(item.piece_id) + '\', event)">' +
+              (favActive ? '♥' : '♡') +
             '</button>' +
           '</div>' +
         '</div>' +
@@ -2466,8 +2699,27 @@ export function renderAppHtml() {
       if (event) event.stopPropagation();
       var item = state.items.find(function(x) { return x.piece_id === pieceId; });
       if (!item) return;
+      var saveForViewer = !canEditCurrentPage();
+      if (saveForViewer) {
+        var nextV = !item.viewer_is_favorite;
+        item.viewer_is_favorite = nextV ? 1 : 0;
+        renderItems();
+        try {
+          await api("/api/items/" + encodeURIComponent(pieceId) + "/favorite", {
+            method: "PATCH",
+            account: state.me,
+            body: JSON.stringify({ is_favorite: nextV })
+          });
+          toast(nextV ? "Saved to your Favorites" : "Removed from your Favorites");
+        } catch (err) {
+          toast(err.message, true);
+          bootstrap();
+        }
+        return;
+      }
       var next = !item.is_favorite;
       item.is_favorite = next ? 1 : 0;
+      if (state.isOwnPage) item.viewer_is_favorite = item.is_favorite;
       state.summary.total_favorites = Math.max(0, (state.summary.total_favorites || 0) + (next ? 1 : -1));
       renderSidebar();
       renderItems();
@@ -2482,10 +2734,34 @@ export function renderAppHtml() {
       }
     }
 
+    async function cloneCurrentSearch() {
+      if (!state.searchId) return;
+      var btn = document.getElementById("cloneSearchBtn");
+      if (btn) btn.disabled = true;
+      try {
+        var res = await api("/api/searches/" + state.searchId + "/clone", {
+          method: "POST",
+          body: JSON.stringify({})
+        });
+        var srName = (res.search && res.search.name) || "search";
+        toast('Copied "' + srName + '" to your page', false, "Go to Mine", function() {
+          switchAccount("");
+        });
+        await bootstrap();
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     function openItemModal(pieceId) {
       var idx = state.items.findIndex(function(x) { return x.piece_id === pieceId; });
       if (idx < 0) return;
       var item = state.items[idx];
+      var editable = canEditCurrentPage();
+      var saveForViewerOnly = !editable;
+      var favActive = saveForViewerOnly ? Boolean(item.viewer_is_favorite) : Boolean(item.is_favorite);
       state.modalPieceId = item.piece_id;
 
       document.getElementById("imHeaderTitle").textContent = "Lot #" + item.piece_id;
@@ -2523,23 +2799,29 @@ export function renderAppHtml() {
               '<div class="detail-k">Piece / Auction</div><div>#' + esc(item.piece_id) + ' / #' + esc(item.auction_id) + '</div>' +
               '<div class="detail-k">First Seen</div><div>' + relativeTime(item.first_seen_at) + '</div>' +
             '</div>' +
-            '<div class="form-field">' +
-              '<label for="imMaxBid">My Max Bid (R$)</label>' +
-              '<input id="imMaxBid" type="number" min="0" class="input" value="' + esc(maxBidVal) + '" placeholder="Optional target max bid" />' +
-            '</div>' +
-            '<div class="form-field">' +
-              '<label for="imNotes">Personal Notes</label>' +
-              '<textarea id="imNotes" rows="3" class="input" placeholder="Condition notes, shipping estimate...">' + esc(item.notes || "") + '</textarea>' +
-            '</div>' +
+            (editable
+              ? '<div class="form-field">' +
+                  '<label for="imMaxBid">My Max Bid (R$)</label>' +
+                  '<input id="imMaxBid" type="number" min="0" class="input" value="' + esc(maxBidVal) + '" placeholder="Optional target max bid" />' +
+                '</div>' +
+                '<div class="form-field">' +
+                  '<label for="imNotes">Personal Notes</label>' +
+                  '<textarea id="imNotes" rows="3" class="input" placeholder="Condition notes, shipping estimate...">' + esc(item.notes || "") + '</textarea>' +
+                '</div>'
+              : (item.notes ? '<div class="detail-kv"><div class="detail-k">Notes</div><div>' + esc(item.notes) + '</div></div>' : '')) +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-              '<button class="btn btn-sm" onclick="saveItemNotes(\'' + esc(item.piece_id) + '\')">💾 Save Note</button>' +
-              '<button class="btn btn-sm" onclick="toggleFavorite(\'' + esc(item.piece_id) + '\'); openItemModal(\'' + esc(item.piece_id) + '\')">' + (item.is_favorite ? '💔 Unfavorite' : '❤️ Favorite') + '</button>' +
-              '<button class="btn btn-sm" onclick="hideAndAdvance(\'' + esc(item.piece_id) + '\', ' + (item.is_hidden ? 'false' : 'true') + ')">' + (item.is_hidden ? '↩ Restore' : '🙈 Hide') + '</button>' +
-              (item.is_new ? '<button class="btn btn-sm" onclick="markOneSeen(\'' + esc(item.piece_id) + '\', false)">✓ Mark Seen</button>' : '<button class="btn btn-sm" onclick="markOneSeen(\'' + esc(item.piece_id) + '\', true)">Mark New</button>') +
+              (editable ? '<button class="btn btn-sm" onclick="saveItemNotes(\'' + esc(item.piece_id) + '\')">💾 Save Note</button>' : '') +
+              '<button class="btn btn-sm" onclick="toggleFavorite(\'' + esc(item.piece_id) + '\'); openItemModal(\'' + esc(item.piece_id) + '\')">' +
+                (saveForViewerOnly
+                  ? (favActive ? '💔 Remove from My Favorites' : '❤️ Save to My Favorites')
+                  : (favActive ? '💔 Unfavorite' : '❤️ Favorite')) +
+              '</button>' +
+              (editable ? '<button class="btn btn-sm" onclick="hideAndAdvance(\'' + esc(item.piece_id) + '\', ' + (item.is_hidden ? 'false' : 'true') + ')">' + (item.is_hidden ? '↩ Restore' : '🙈 Hide') + '</button>' : '') +
+              (editable ? (item.is_new ? '<button class="btn btn-sm" onclick="markOneSeen(\'' + esc(item.piece_id) + '\', false)">✓ Mark Seen</button>' : '<button class="btn btn-sm" onclick="markOneSeen(\'' + esc(item.piece_id) + '\', true)">Mark New</button>') : '') +
               (item.auction_at ? '<button class="btn btn-sm" onclick="downloadIcs(\'' + esc(item.piece_id) + '\')">📅 Add to Calendar</button>' : '') +
               '<a class="btn btn-primary btn-sm" style="margin-left:auto;" href="' + esc(item.catalog_url) + '" target="_blank" rel="noopener">Open Lot on Site ↗</a>' +
             '</div>' +
-            '<div style="font-size:11.5px;color:var(--text-subtle);">Shortcuts: ← / → navigate · F favorite · H hide &amp; next · O open lot</div>' +
+            '<div style="font-size:11.5px;color:var(--text-subtle);">Shortcuts: ← / → navigate · F ' + (saveForViewerOnly ? 'save to my favorites' : 'favorite') + (editable ? ' · H hide &amp; next' : '') + ' · O open lot</div>' +
           '</div>' +
         '</div>';
 
@@ -2864,6 +3146,8 @@ export function renderAppHtml() {
     }
 
     function openSettingsModal() {
+      var dnEl = document.getElementById("stDisplayName");
+      if (dnEl) dnEl.value = state.settings.my_display_name || "";
       document.getElementById("stAutoEnabled").checked = state.settings.auto_sync_enabled === "true";
       document.getElementById("stInterval").value = state.settings.refresh_interval_hours || "4";
       document.getElementById("stPerFetch").value = state.settings.items_per_fetch || "84";
@@ -2900,6 +3184,7 @@ export function renderAppHtml() {
         applyPlatform(platSel.value);
       }
       var payload = {
+        display_name: (document.getElementById("stDisplayName") || {}).value || "",
         auto_sync_enabled: document.getElementById("stAutoEnabled").checked,
         refresh_interval_hours: document.getElementById("stInterval").value,
         items_per_fetch: document.getElementById("stPerFetch").value
@@ -2995,6 +3280,7 @@ export function renderAppHtml() {
           openItemModal(state.modalPieceId);
           return;
         } else if (e.key === "h") {
+          if (!canEditCurrentPage()) return;
           e.preventDefault();
           var curItem = state.items.find(function(x) { return x.piece_id === state.modalPieceId; });
           hideAndAdvance(state.modalPieceId, !(curItem && Number(curItem.is_hidden || 0) === 1));
@@ -3011,9 +3297,11 @@ export function renderAppHtml() {
         e.preventDefault();
         document.getElementById("filterQuery").focus();
       } else if (e.key === "n") {
+        if (!canEditCurrentPage()) return;
         e.preventDefault();
         openSearchModal();
       } else if (e.key === "r") {
+        if (!canEditCurrentPage()) return;
         e.preventDefault();
         if (state.view === "search" && state.searchId) refreshCurrentSearch();
         else refreshAllSearches();

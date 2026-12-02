@@ -16,6 +16,7 @@ INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES
 
 CREATE TABLE IF NOT EXISTS saved_searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_email TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
   group_name TEXT NOT NULL DEFAULT '',
   keyword TEXT NOT NULL,
@@ -71,8 +72,22 @@ CREATE TABLE IF NOT EXISTS search_items (
   PRIMARY KEY (search_id, piece_id)
 );
 
+CREATE TABLE IF NOT EXISTS user_items (
+  account_email TEXT NOT NULL,
+  piece_id TEXT NOT NULL REFERENCES items(piece_id) ON DELETE CASCADE,
+  is_favorite INTEGER NOT NULL DEFAULT 0,
+  favorited_at TEXT,
+  is_hidden INTEGER NOT NULL DEFAULT 0,
+  hidden_at TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  max_bid_cents INTEGER,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (account_email, piece_id)
+);
+
 CREATE TABLE IF NOT EXISTS sync_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_email TEXT NOT NULL DEFAULT '',
   trigger_type TEXT NOT NULL,
   search_id INTEGER,
   search_name TEXT,
@@ -85,11 +100,15 @@ CREATE TABLE IF NOT EXISTS sync_logs (
   created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_saved_searches_account ON saved_searches(account_email, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_search_items_new ON search_items(search_id, is_new, is_active);
 CREATE INDEX IF NOT EXISTS idx_search_items_piece ON search_items(piece_id);
+CREATE INDEX IF NOT EXISTS idx_user_items_fav ON user_items(account_email, is_favorite, favorited_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_items_hidden ON user_items(account_email, is_hidden, hidden_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_favorite ON items(is_favorite, favorited_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_hidden ON items(is_hidden, hidden_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_auction_at ON items(auction_at);
+CREATE INDEX IF NOT EXISTS idx_sync_logs_account ON sync_logs(account_email, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sync_logs_created ON sync_logs(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS daily_quota (
