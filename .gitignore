@@ -1,0 +1,29 @@
+# Environment variables & secrets
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+
+# Cloudflare / Wrangler local deployment config
+wrangler.toml
+wrangler.json
+wrangler.jsonc
+worker/wrangler.*
+.wrangler/
+
+# Local SQLite databases & data
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Python & Node artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+
+# OS files
+.DS_Store
