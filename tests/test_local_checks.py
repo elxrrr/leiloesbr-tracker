@@ -122,6 +122,11 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "switchAccount",
             "cloneCurrentSearch",
             "X-Radar-Account",
+            "--subbar-h",
+            "displayNameModal",
+            "openDisplayNameModal",
+            "saveDisplayNameForm",
+            "account-edit-btn",
         ):
             self.assertIn(marker, ui_src)
 

@@ -82,6 +82,7 @@ export function renderAppHtml() {
       --radius: 12px;
       --sidebar-w: 280px;
       --header-h: 64px;
+      --subbar-h: 52px;
       --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     }
 
@@ -382,24 +383,37 @@ export function renderAppHtml() {
     .nav-right {
       display: flex;
       align-items: center;
+      justify-content: flex-end;
       gap: 5px;
       flex-shrink: 0;
+      min-width: 24px;
     }
     .badge-new {
       background: var(--accent);
       color: #ffffff;
       font-size: 11px;
       font-weight: 700;
-      padding: 1px 7px;
+      padding: 0 7px;
+      height: 20px;
       border-radius: 999px;
-      min-width: 20px;
-      text-align: center;
+      min-width: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
     }
     .badge-count {
       font-size: 11.5px;
       color: var(--text-subtle);
       font-weight: 600;
-      padding: 1px 5px;
+      padding: 0 7px;
+      height: 20px;
+      min-width: 24px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
     }
     .err-dot {
       width: 7px;
@@ -708,14 +722,37 @@ export function renderAppHtml() {
     }
 
     .controls-row {
-      padding: 10px 24px;
+      height: var(--subbar-h);
+      min-height: var(--subbar-h);
+      padding: 0 24px;
       background: var(--surface-2);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      flex-shrink: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .controls-row::-webkit-scrollbar { display: none; }
+    .controls-row .input,
+    .controls-row .select,
+    .controls-row .btn-sm {
+      height: 32px;
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+    .controls-row .tabs {
+      height: 34px;
+      align-items: center;
+    }
+    .controls-row .tab-btn {
+      height: 26px;
+      padding: 0 12px;
+      display: inline-flex;
+      align-items: center;
     }
 
     .tabs {
@@ -746,7 +783,7 @@ export function renderAppHtml() {
       display: flex;
       align-items: center;
       gap: 8px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       margin-left: auto;
     }
     .input, .select {
@@ -1232,16 +1269,23 @@ export function renderAppHtml() {
       text-align: center;
     }
     .badge-drop {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 1px 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 0 7px;
+      height: 20px;
+      min-width: 24px;
       border-radius: 999px;
-      background: var(--surface-2);
+      background: transparent;
       color: var(--text-subtle);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
     }
     .badge-drop.has-drops {
       background: var(--success-soft);
       color: var(--success);
+      font-weight: 700;
     }
 
     /* Platform Component Overrides */
@@ -1288,6 +1332,12 @@ export function renderAppHtml() {
       background: var(--accent-soft);
       border-color: rgba(0, 122, 255, 0.28);
     }
+    html[data-platform="apple"] .account-switcher {
+      background: transparent;
+    }
+    html[data-platform="apple"] .controls-row {
+      background: var(--surface);
+    }
 
     html[data-platform="windows"] .btn,
     html[data-platform="windows"] .nav-item,
@@ -1332,27 +1382,33 @@ export function renderAppHtml() {
 
     /* Account Switcher & Viewing Banner */
     .account-switcher {
-      padding: 8px 10px;
+      height: var(--subbar-h);
+      min-height: var(--subbar-h);
+      padding: 0 10px;
       border-bottom: 1px solid var(--border);
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-      gap: 4px;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
       background: var(--surface-2);
     }
     .account-tab {
+      height: 34px;
       border: 1px solid transparent;
       background: transparent;
       color: var(--text-muted);
       border-radius: 8px;
-      padding: 6px 8px;
+      padding: 0 8px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
+      gap: 4px;
       min-width: 0;
+      user-select: none;
       transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
     }
     .account-tab:hover { background: var(--surface-hover); color: var(--text); }
@@ -1381,6 +1437,26 @@ export function renderAppHtml() {
       border-radius: 999px;
       background: var(--accent-soft);
       color: var(--accent);
+    }
+    .account-edit-btn {
+      border: none;
+      background: transparent;
+      color: inherit;
+      opacity: 0.55;
+      padding: 2px 3px;
+      border-radius: 5px;
+      font-size: 11px;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.12s ease, background 0.12s ease;
+    }
+    .account-edit-btn:hover {
+      opacity: 1;
+      background: var(--surface-hover);
     }
     html[data-platform="android"] .account-tab { border-radius: 999px; }
     html[data-platform="windows"] .account-tab { border-radius: 6px; }
@@ -1425,7 +1501,8 @@ export function renderAppHtml() {
       .sidebar.open { left: 0; }
       .mobile-menu-btn { display: inline-flex; }
       .topbar-row { height: auto; min-height: var(--header-h); padding: 10px 14px; flex-wrap: wrap; }
-      .controls-row { padding: 10px 14px; }
+      .controls-row { height: auto; min-height: var(--subbar-h); padding: 10px 14px; flex-wrap: wrap; }
+      .controls-row .filters-bar { flex-wrap: wrap; }
       .detail-layout { grid-template-columns: 1fr; }
       .form-grid { grid-template-columns: 1fr; }
     }
@@ -1701,6 +1778,7 @@ export function renderAppHtml() {
             <div class="form-field full">
               <label for="stDisplayName">My Display Name</label>
               <input id="stDisplayName" class="input" maxlength="32" placeholder="Optional nickname shown in account switcher" />
+              <span class="form-hint">Shared with all users in the account switcher &amp; page headers.</span>
             </div>
             <div class="form-field full">
               <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
@@ -1765,6 +1843,29 @@ export function renderAppHtml() {
         <button class="modal-close" onclick="closeModal('logsModal')">&times;</button>
       </div>
       <div class="modal-body" id="logsBody">Loading...</div>
+    </div>
+  </div>
+
+  <!-- Display Name Modal -->
+  <div class="modal-backdrop" id="displayNameModal">
+    <div class="modal" style="max-width:420px;">
+      <div class="modal-header">
+        <h2 class="modal-title">Change Display Name</h2>
+        <button class="modal-close" onclick="closeModal('displayNameModal')">&times;</button>
+      </div>
+      <form onsubmit="saveDisplayNameForm(event)">
+        <div class="modal-body">
+          <div class="form-field">
+            <label for="dnInput">Your Display Name</label>
+            <input id="dnInput" class="input" maxlength="32" placeholder="e.g. Ellie" />
+            <span class="form-hint">Updates immediately for all users in the account switcher and page headers. Leave blank to reset to default.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" onclick="closeModal('displayNameModal')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Name</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1976,12 +2077,45 @@ export function renderAppHtml() {
       el.innerHTML = list.map(function(acct) {
         var active = acct.email === state.viewingAccount;
         var enc = encArg(acct.email);
-        return '<button type="button" class="account-tab' + (active ? ' active' : '') + '" title="' + esc(acct.email) + '" onclick="switchAccountEnc(\'' + enc + '\')">' +
+        return '<div role="button" tabindex="0" class="account-tab' + (active ? ' active' : '') + '" title="' + esc(acct.email) + '" onclick="switchAccountEnc(\'' + enc + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();switchAccountEnc(\'' + enc + '\')}">' +
           '<span class="account-tab-label">' + esc(acct.label) + '</span>' +
           (acct.is_me ? '<span class="account-you-tag">You</span>' : '') +
+          (acct.is_me ? '<button type="button" class="account-edit-btn" title="Change your display name (updates for all users)" aria-label="Change your display name" onclick="openDisplayNameModal(event)">✎</button>' : '') +
           (acct.new_count > 0 ? '<span class="account-badge">' + acct.new_count + '</span>' : '') +
-        '</button>';
+        '</div>';
       }).join("");
+    }
+
+    function openDisplayNameModal(e) {
+      if (e) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+      var inp = document.getElementById("dnInput");
+      if (inp) {
+        var meInfo = (state.accounts || []).find(function(a) { return a.is_me; });
+        inp.value = (state.settings && state.settings.my_display_name) || (meInfo && meInfo.label) || "";
+      }
+      document.getElementById("displayNameModal").classList.add("open");
+      setTimeout(function() { if (inp) { inp.focus(); inp.select(); } }, 30);
+    }
+
+    async function saveDisplayNameForm(e) {
+      e.preventDefault();
+      var inp = document.getElementById("dnInput");
+      var name = inp ? inp.value.trim().slice(0, 32) : "";
+      try {
+        await api("/api/settings", {
+          method: "PATCH",
+          account: state.me || undefined,
+          body: JSON.stringify({ display_name: name })
+        });
+        closeModal("displayNameModal");
+        toast(name ? ('Display name set to "' + name + '" for all users') : "Display name reset to default");
+        await bootstrap();
+      } catch (err) {
+        toast(err.message, true);
+      }
     }
 
     function renderViewingBanner() {
@@ -3259,7 +3393,7 @@ export function renderAppHtml() {
       var tag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
       var typing = tag === "input" || tag === "textarea" || tag === "select";
       if (e.key === "Escape") {
-        ["searchModal", "groupModal", "itemModal", "settingsModal", "logsModal"].forEach(closeModal);
+        ["searchModal", "groupModal", "itemModal", "settingsModal", "displayNameModal", "logsModal"].forEach(closeModal);
         return;
       }
       if (typing) return;
