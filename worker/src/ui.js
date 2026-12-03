@@ -123,12 +123,10 @@ export function renderAppHtml() {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)" />
-  <meta name="theme-color" id="dynamicThemeColor" content="#1c1c1e" />
+  <meta id="themeColorMeta" name="theme-color" content="#f2f2f7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LeilõesBR" />
   <title>LeilõesBR Radar</title>
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -142,21 +140,30 @@ export function renderAppHtml() {
       var detected = (/android/.test(ua) || /android/.test(plat)) ? "android"
         : (/mac|iphone|ipad|ipod|darwin/.test(ua) || /mac|iphone|ipad|ipod/.test(plat)) ? "apple"
         : "windows";
-      var modeP = localStorage.getItem("lbr_platform") || "auto";
+      var modeP = "auto";
+      var modeT = "auto";
+      try {
+        modeP = localStorage.getItem("lbr_platform") || "auto";
+        var savedT = localStorage.getItem("lbr_theme_mode");
+        if (savedT === "auto" || savedT === "light" || savedT === "dark") modeT = savedT;
+      } catch (e) {}
       var p = (modeP === "apple" || modeP === "windows" || modeP === "android") ? modeP : detected;
-      var savedT = localStorage.getItem("lbr_theme");
-      var t = (savedT === "light" || savedT === "dark")
-        ? savedT
-        : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      var sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      var t = (modeT === "light" || modeT === "dark") ? modeT : (sysDark ? "dark" : "light");
       var isAppleMob = /iphone|ipad|ipod/.test(ua) || (plat.indexOf("mac") !== -1 && (navigator.maxTouchPoints || 0) > 1);
       var r = document.documentElement;
       r.setAttribute("data-platform", p);
       r.setAttribute("data-theme", t);
+      r.setAttribute("data-theme-mode", modeT);
       if (isAppleMob) r.setAttribute("data-apple-mobile", "true");
+      if ((window.navigator && window.navigator.standalone === true) ||
+          (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)) {
+        r.classList.add("pwa-standalone");
+      }
       r.style.colorScheme = t;
       var cs = document.querySelector('meta[name="color-scheme"]');
       if (cs) cs.setAttribute("content", t);
-      var tc = document.getElementById("dynamicThemeColor");
+      var tc = document.getElementById("themeColorMeta");
       if (tc) {
         var map = {
           apple: { light: "#f2f2f7", dark: isAppleMob ? "#000000" : "#1c1c1e" },
@@ -382,8 +389,6 @@ export function renderAppHtml() {
       flex-direction: column;
       height: 100vh;
       height: 100dvh;
-      padding-top: env(safe-area-inset-top);
-      padding-bottom: env(safe-area-inset-bottom);
       position: sticky;
       top: 0;
       z-index: 20;
@@ -787,9 +792,9 @@ export function renderAppHtml() {
       position: sticky;
       top: 0;
       z-index: 15;
-      background: var(--surface);
+      background: transparent;
       border-bottom: none;
-      padding: env(safe-area-inset-top) 0 0;
+      padding: 0;
       display: flex;
       flex-direction: column;
       gap: 0;
@@ -1421,7 +1426,6 @@ export function renderAppHtml() {
       background: var(--bg);
     }
     html[data-platform="apple"] .sidebar,
-    html[data-platform="apple"] .topbar,
     html[data-platform="apple"] .topbar-row,
     html[data-platform="apple"] .controls-row,
     html[data-platform="apple"] .card,
@@ -1701,6 +1705,61 @@ export function renderAppHtml() {
     }
     @media (max-width: 360px) {
       .grid { grid-template-columns: 1fr; }
+    }
+
+    /* iOS Safari & PWA Dynamic Island / Safe-Area Integration (iOS-only) */
+    html[data-apple-mobile="true"] body {
+      background: var(--bg);
+    }
+    html[data-apple-mobile="true"] .topbar {
+      padding-top: env(safe-area-inset-top, 0px);
+      background: var(--bg);
+      border-bottom: 0.5px solid transparent;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+    html[data-apple-mobile="true"].pwa-standalone .topbar {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 4px);
+    }
+    html[data-apple-mobile="true"] .topbar.scrolled {
+      background: var(--surface);
+      backdrop-filter: saturate(180%) blur(24px);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      border-bottom-color: var(--border);
+    }
+    html[data-apple-mobile="true"] .topbar-row,
+    html[data-apple-mobile="true"] .controls-row {
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      padding-left: max(12px, env(safe-area-inset-left, 0px));
+      padding-right: max(12px, env(safe-area-inset-right, 0px));
+    }
+    html[data-apple-mobile="true"] .topbar-row {
+      border-bottom-color: transparent;
+    }
+    html[data-apple-mobile="true"] .topbar.scrolled .topbar-row {
+      border-bottom-color: var(--border);
+    }
+    html[data-apple-mobile="true"] .content {
+      padding-left: max(12px, env(safe-area-inset-left, 0px));
+      padding-right: max(12px, env(safe-area-inset-right, 0px));
+      padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+    }
+    html[data-apple-mobile="true"] .viewing-banner {
+      margin-left: max(12px, env(safe-area-inset-left, 0px));
+      margin-right: max(12px, env(safe-area-inset-right, 0px));
+    }
+    html[data-apple-mobile="true"] .sidebar {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    html[data-apple-mobile="true"].pwa-standalone .sidebar {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 4px);
+    }
+    html[data-apple-mobile="true"] .sidebar .brand {
+      min-height: 54px;
+      height: 54px;
     }
   </style>
 </head>
@@ -2156,10 +2215,26 @@ export function renderAppHtml() {
       return theme === "dark" ? "#202020" : "#f3f3f3";
     }
 
+    function getThemeMode() {
+      try {
+        var m = localStorage.getItem("lbr_theme_mode");
+        if (m === "light" || m === "dark" || m === "auto") return m;
+      } catch (e) {}
+      return "auto";
+    }
+
+    function resolveTheme(mode) {
+      if (mode === "light" || mode === "dark") return mode;
+      return systemDarkQuery && systemDarkQuery.matches ? "dark" : "light";
+    }
+
     function syncThemeChrome() {
       var r = document.documentElement;
       var platform = r.getAttribute("data-platform") || detectPlatform();
-      var theme = r.getAttribute("data-theme") || "light";
+      var mode = getThemeMode();
+      var theme = resolveTheme(mode);
+      r.setAttribute("data-theme", theme);
+      r.setAttribute("data-theme-mode", mode);
       r.style.colorScheme = theme;
       if (isAppleMobileDevice()) r.setAttribute("data-apple-mobile", "true");
       else r.removeAttribute("data-apple-mobile");
@@ -2167,8 +2242,16 @@ export function renderAppHtml() {
       var csMeta = document.querySelector('meta[name="color-scheme"]');
       if (csMeta) csMeta.setAttribute("content", theme);
 
-      var dynMeta = document.getElementById("dynamicThemeColor");
+      var dynMeta = document.getElementById("themeColorMeta");
       if (dynMeta) dynMeta.setAttribute("content", getSurfaceThemeColor(platform, theme));
+
+      var thBtn = document.getElementById("themeBtn");
+      if (thBtn) {
+        thBtn.textContent = mode === "auto" ? "🌗" : theme === "dark" ? "🌙" : "☀️";
+        thBtn.title = "Color mode: " + (mode === "auto" ? "Auto (" + theme + ")" : mode) + " (click to switch)";
+      }
+      var stSel = document.getElementById("stTheme");
+      if (stSel) stSel.value = mode;
     }
 
     function applyPlatform(mode) {
@@ -2185,42 +2268,51 @@ export function renderAppHtml() {
     }
 
     function applyThemeMode(mode) {
-      var chosen = mode;
-      if (mode === "light" || mode === "dark") {
-        localStorage.setItem("lbr_theme", mode);
-      } else {
-        localStorage.removeItem("lbr_theme");
-        chosen = systemDarkQuery && systemDarkQuery.matches ? "dark" : "light";
-      }
-      document.documentElement.setAttribute("data-theme", chosen);
+      var clean = (mode === "light" || mode === "dark") ? mode : "auto";
+      try {
+        localStorage.setItem("lbr_theme_mode", clean);
+      } catch (e) {}
       syncThemeChrome();
     }
 
     function initTheme() {
-      var saved = localStorage.getItem("lbr_theme");
-      var theme = (saved === "light" || saved === "dark")
-        ? saved
-        : (systemDarkQuery && systemDarkQuery.matches ? "dark" : "light");
-      document.documentElement.setAttribute("data-theme", theme);
       syncThemeChrome();
     }
 
     function toggleTheme() {
-      var cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      applyThemeMode(cur);
-      var stSel = document.getElementById("stTheme");
-      if (stSel) stSel.value = cur;
+      var mode = getThemeMode();
+      var resolved = resolveTheme(mode);
+      var sysIsDark = Boolean(systemDarkQuery && systemDarkQuery.matches);
+      var next;
+      if (mode === "auto") next = resolved === "dark" ? "light" : "dark";
+      else if (mode === "dark") next = sysIsDark ? "light" : "auto";
+      else next = !sysIsDark ? "dark" : "auto";
+      applyThemeMode(next);
+      toast(next === "auto" ? "Theme: Auto (matching OS)" : ("Theme: " + (next === "dark" ? "Dark" : "Light")));
     }
 
-    if (systemDarkQuery && typeof systemDarkQuery.addEventListener === "function") {
-      systemDarkQuery.addEventListener("change", function(ev) {
-        var saved = localStorage.getItem("lbr_theme");
-        if (saved !== "light" && saved !== "dark") {
-          document.documentElement.setAttribute("data-theme", ev.matches ? "dark" : "light");
-          syncThemeChrome();
-        }
-      });
+    function syncIfAutoTheme() {
+      if (getThemeMode() === "auto") syncThemeChrome();
     }
+
+    if (systemDarkQuery) {
+      if (typeof systemDarkQuery.addEventListener === "function") {
+        systemDarkQuery.addEventListener("change", syncIfAutoTheme);
+      } else if (typeof systemDarkQuery.addListener === "function") {
+        systemDarkQuery.addListener(syncIfAutoTheme);
+      }
+    }
+    document.addEventListener("visibilitychange", function() {
+      if (!document.hidden) syncIfAutoTheme();
+    });
+    window.addEventListener("focus", syncIfAutoTheme);
+    window.addEventListener("pageshow", syncIfAutoTheme);
+
+    function syncTopbarScrolled() {
+      var tb = document.querySelector(".topbar");
+      if (tb) tb.classList.toggle("scrolled", (window.scrollY || window.pageYOffset || 0) > 8);
+    }
+    window.addEventListener("scroll", syncTopbarScrolled, { passive: true });
 
     window.addEventListener("beforeinstallprompt", function(e) {
       e.preventDefault();
@@ -3596,8 +3688,7 @@ export function renderAppHtml() {
       }
       var thSel = document.getElementById("stTheme");
       if (thSel) {
-        var st = localStorage.getItem("lbr_theme");
-        thSel.value = (st === "light" || st === "dark") ? st : "auto";
+        thSel.value = getThemeMode();
       }
       var instBtn = document.getElementById("stInstallBtn");
       var instHint = document.getElementById("stInstallHint");

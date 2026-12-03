@@ -145,9 +145,17 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "viewport-fit=cover",
             "stTheme",
             "#1c1c1e",
+            'apple-mobile-web-app-status-bar-style" content="black-translucent"',
+            'id="themeColorMeta"',
+            "lbr_theme_mode",
+            "pwa-standalone",
+            "safe-area-inset-left",
+            "visibilitychange",
+            "topbar.scrolled",
         ):
             self.assertIn(marker, ui_src)
         self.assertNotIn("rgba(10, 132, 255, 0.22)", ui_src)
+        self.assertNotIn('<meta name="theme-color" content="#f2f2f7" media=', ui_src)
 
 
 if __name__ == "__main__":
