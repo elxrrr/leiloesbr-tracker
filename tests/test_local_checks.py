@@ -152,6 +152,10 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "safe-area-inset-left",
             "visibilitychange",
             "topbar.scrolled",
+            "min-height: 100lvh",
+            ".toast-wrap:empty",
+            "rgba(24, 24, 28, 0.80)",
+            "tb.parentElement.insertBefore(cr, tb.nextSibling)",
         ):
             self.assertIn(marker, ui_src)
         self.assertNotIn("rgba(10, 132, 255, 0.22)", ui_src)

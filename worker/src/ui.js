@@ -1359,6 +1359,7 @@ export function renderAppHtml() {
       flex-direction: column;
       gap: 8px;
     }
+    .toast-wrap:empty { display: none; }
     .toast {
       background: #1c1c1e;
       color: #fff;
@@ -1708,23 +1709,45 @@ export function renderAppHtml() {
     }
 
     /* iOS Safari & PWA Dynamic Island / Safe-Area Integration (iOS-only) */
+    html[data-apple-mobile="true"],
     html[data-apple-mobile="true"] body {
+      height: auto;
+      min-height: 100%;
+      min-height: 100lvh;
       background: var(--bg);
+      -webkit-tap-highlight-color: transparent;
+    }
+    html[data-apple-mobile="true"] .app-shell {
+      min-height: 100lvh;
     }
     html[data-apple-mobile="true"] .topbar {
-      padding-top: env(safe-area-inset-top, 0px);
-      background: var(--bg);
+      z-index: 25;
+      padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
+      background: transparent;
       border-bottom: 0.5px solid transparent;
-      transition: background-color 0.2s ease, border-color 0.2s ease;
+      transition: background-color 0.2s ease, border-color 0.2s ease, backdrop-filter 0.2s ease;
+    }
+    @media (display-mode: standalone) {
+      html[data-apple-mobile="true"] .topbar {
+        padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
+        padding-bottom: 4px;
+      }
+      html[data-apple-mobile="true"] .sidebar {
+        padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
+      }
     }
     html[data-apple-mobile="true"].pwa-standalone .topbar {
-      padding-top: calc(env(safe-area-inset-top, 0px) + 4px);
+      padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
+      padding-bottom: 4px;
     }
     html[data-apple-mobile="true"] .topbar.scrolled {
-      background: var(--surface);
+      background: rgba(249, 249, 251, 0.78);
       backdrop-filter: saturate(180%) blur(24px);
       -webkit-backdrop-filter: saturate(180%) blur(24px);
       border-bottom-color: var(--border);
+    }
+    html[data-apple-mobile="true"][data-theme="dark"] .topbar.scrolled {
+      background: rgba(24, 24, 28, 0.80);
     }
     html[data-apple-mobile="true"] .topbar-row,
     html[data-apple-mobile="true"] .controls-row {
@@ -1735,15 +1758,15 @@ export function renderAppHtml() {
       padding-right: max(12px, env(safe-area-inset-right, 0px));
     }
     html[data-apple-mobile="true"] .topbar-row {
-      border-bottom-color: transparent;
+      border-bottom: none;
     }
-    html[data-apple-mobile="true"] .topbar.scrolled .topbar-row {
-      border-bottom-color: var(--border);
+    html[data-apple-mobile="true"] .controls-row {
+      border-bottom: 1px solid var(--border);
     }
     html[data-apple-mobile="true"] .content {
       padding-left: max(12px, env(safe-area-inset-left, 0px));
       padding-right: max(12px, env(safe-area-inset-right, 0px));
-      padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     }
     html[data-apple-mobile="true"] .viewing-banner {
       margin-left: max(12px, env(safe-area-inset-left, 0px));
@@ -1755,11 +1778,23 @@ export function renderAppHtml() {
       padding-bottom: env(safe-area-inset-bottom, 0px);
     }
     html[data-apple-mobile="true"].pwa-standalone .sidebar {
-      padding-top: calc(env(safe-area-inset-top, 0px) + 4px);
+      padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
     }
     html[data-apple-mobile="true"] .sidebar .brand {
       min-height: 54px;
       height: 54px;
+    }
+    @media (max-width: 900px) {
+      html[data-apple-mobile="true"] .sidebar {
+        display: none;
+        height: auto;
+        bottom: 0;
+        transform: none;
+      }
+      html[data-apple-mobile="true"] .sidebar.open {
+        display: flex;
+        box-shadow: var(--shadow-lg);
+      }
     }
   </style>
 </head>
@@ -2265,6 +2300,14 @@ export function renderAppHtml() {
 
     function initPlatform() {
       applyPlatform(localStorage.getItem("lbr_platform") || "auto");
+      if (isAppleMobileDevice()) {
+        var tb = document.querySelector(".topbar");
+        var cr = document.querySelector(".controls-row");
+        if (tb && cr && cr.parentElement === tb && tb.parentElement) {
+          tb.parentElement.insertBefore(cr, tb.nextSibling);
+        }
+      }
+      syncTopbarScrolled();
     }
 
     function applyThemeMode(mode) {
