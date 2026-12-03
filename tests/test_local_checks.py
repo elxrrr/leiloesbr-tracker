@@ -29,6 +29,7 @@ class TestLocalWorkerChecks(unittest.TestCase):
         for fname in [
             "worker/src/scraper.js",
             "worker/src/db.js",
+            "worker/src/icons.js",
             "worker/src/index.js",
             "worker/src/ui.js",
         ]:
@@ -51,8 +52,13 @@ class TestLocalWorkerChecks(unittest.TestCase):
         )
         self.assertIsNotNone(m, "renderAppHtml template literal missing")
         scripts = re.findall(r"<script>([\s\S]*?)</script>", m.group(1))
-        self.assertEqual(len(scripts), 1)
-        check_js_syntax(scripts[0], "ui.js inline <script>")
+        self.assertGreaterEqual(len(scripts), 2)
+        for idx, script in enumerate(scripts):
+            check_js_syntax(script, f"ui.js inline <script>[{idx}]")
+
+        icons_src = (ROOT / "worker/src/icons.js").read_text(encoding="utf-8")
+        for marker in ("renderRadarPng", "IHDR", "IDAT", "IEND", "CompressionStream"):
+            self.assertIn(marker, icons_src)
 
     def test_schema_quota_groups_and_hide_markers(self):
         schema = (ROOT / "worker/schema.sql").read_text(encoding="utf-8")
@@ -97,6 +103,7 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "max_price",
             "checkAccessAuth",
             "ALLOWED_EMAILS",
+            "renderRadarPng",
         ):
             self.assertIn(marker, index_src)
 
@@ -127,8 +134,20 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "openDisplayNameModal",
             "saveDisplayNameForm",
             "account-edit-btn",
+            "color-scheme",
+            "apple-touch-icon.png",
+            "icon-192.png",
+            "icon-512.png",
+            'crossorigin="use-credentials"',
+            "/sw.js",
+            "renderServiceWorkerJs",
+            "sidebarBackdrop",
+            "viewport-fit=cover",
+            "stTheme",
+            "#1c1c1e",
         ):
             self.assertIn(marker, ui_src)
+        self.assertNotIn("rgba(10, 132, 255, 0.22)", ui_src)
 
 
 if __name__ == "__main__":

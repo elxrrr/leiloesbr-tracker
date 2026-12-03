@@ -1,6 +1,7 @@
 /**
- * Self-contained Windows Chrome desktop-first web application UI for LeilõesBR Radar.
- * Zero external CDN dependencies; supports Light/Dark mode and Chrome PWA install.
+ * Self-contained OS-adaptive web application UI and PWA shell for LeilõesBR Radar.
+ * Zero external CDN dependencies; supports Safari Dark Mode, macOS/iOS Liquid Glass,
+ * Windows 11 Fluent 2, Android Material You, and iOS/Android/Windows PWA install.
  */
 
 export function renderFaviconSvg() {
@@ -23,19 +24,41 @@ export function renderFaviconSvg() {
 export function renderManifestJson() {
   return JSON.stringify(
     {
+      id: "/",
       name: "LeilõesBR Radar",
       short_name: "LeilõesBR",
       description: "Saved keyword searches, new lot deltas, and favorites for LeilõesBR.",
       start_url: "/",
+      scope: "/",
       display: "standalone",
-      background_color: "#f6f7fb",
-      theme_color: "#2563eb",
+      display_override: ["window-controls-overlay", "standalone"],
+      orientation: "any",
+      background_color: "#141414",
+      theme_color: "#1c1c1e",
       icons: [
+        {
+          src: "/icon-192.png",
+          sizes: "192x192",
+          type: "image/png",
+          purpose: "any",
+        },
+        {
+          src: "/icon-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "any",
+        },
+        {
+          src: "/icon-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "maskable",
+        },
         {
           src: "/favicon.svg",
           sizes: "any",
           type: "image/svg+xml",
-          purpose: "any maskable",
+          purpose: "any",
         },
       ],
     },
@@ -44,18 +67,109 @@ export function renderManifestJson() {
   );
 }
 
+export function renderServiceWorkerJs() {
+  return `const CACHE_NAME = "lbr-icons-v1";
+const ICON_PATHS = new Set(["/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]);
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+
+  if (ICON_PATHS.has(url.pathname)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((hit) => {
+          if (hit) return hit;
+          return fetch(req).then((res) => {
+            if (res && res.ok) cache.put(req, res.clone());
+            return res;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req).catch(() => new Response(
+        '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Offline — LeilõesBR Radar</title><body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center"><div><h2 style="margin:0 0 8px">You appear to be offline</h2><p style="opacity:.7;margin:0 0 16px">Reconnect to refresh live auction lots.</p><button onclick="location.reload()" style="padding:10px 18px;border-radius:999px;border:1px solid currentColor;background:transparent;font:inherit;cursor:pointer">Retry</button></div></body>',
+        { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+      ))
+    );
+  }
+});
+`;
+}
+
 export function renderAppHtml() {
   return String.raw`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#2563eb" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" id="dynamicThemeColor" content="#1c1c1e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LeilõesBR" />
   <title>LeilõesBR Radar</title>
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+  <script>
+    (function() {
+      var ua = (navigator.userAgent || "").toLowerCase();
+      var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+      var detected = (/android/.test(ua) || /android/.test(plat)) ? "android"
+        : (/mac|iphone|ipad|ipod|darwin/.test(ua) || /mac|iphone|ipad|ipod/.test(plat)) ? "apple"
+        : "windows";
+      var modeP = localStorage.getItem("lbr_platform") || "auto";
+      var p = (modeP === "apple" || modeP === "windows" || modeP === "android") ? modeP : detected;
+      var savedT = localStorage.getItem("lbr_theme");
+      var t = (savedT === "light" || savedT === "dark")
+        ? savedT
+        : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      var isAppleMob = /iphone|ipad|ipod/.test(ua) || (plat.indexOf("mac") !== -1 && (navigator.maxTouchPoints || 0) > 1);
+      var r = document.documentElement;
+      r.setAttribute("data-platform", p);
+      r.setAttribute("data-theme", t);
+      if (isAppleMob) r.setAttribute("data-apple-mobile", "true");
+      r.style.colorScheme = t;
+      var cs = document.querySelector('meta[name="color-scheme"]');
+      if (cs) cs.setAttribute("content", t);
+      var tc = document.getElementById("dynamicThemeColor");
+      if (tc) {
+        var map = {
+          apple: { light: "#f2f2f7", dark: isAppleMob ? "#000000" : "#1c1c1e" },
+          windows: { light: "#f3f3f3", dark: "#202020" },
+          android: { light: "#f2f3fa", dark: "#191c20" }
+        };
+        tc.setAttribute("content", (map[p] && map[p][t]) || "#1c1c1e");
+      }
+    })();
+  </script>
   <style>
     :root {
+      color-scheme: light dark;
       --bg: #f4f6fa;
       --surface: #ffffff;
       --surface-2: #f8fafc;
@@ -86,47 +200,52 @@ export function renderAppHtml() {
       --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     }
 
-    html[data-theme="dark"] {
-      --bg: #0c1018;
-      --surface: #141923;
-      --surface-2: #1a2130;
-      --surface-hover: #212a3b;
-      --border: #263144;
-      --border-strong: #36455f;
-      --text: #f1f5f9;
-      --text-muted: #cbd5e1;
-      --text-subtle: #94a3b8;
-      --accent: #3b82f6;
-      --accent-hover: #60a5fa;
-      --accent-soft: rgba(59, 130, 246, 0.16);
-      --success: #22c55e;
-      --success-soft: rgba(34, 197, 94, 0.16);
-      --warn: #f59e0b;
-      --warn-soft: rgba(245, 158, 11, 0.16);
-      --danger: #f87171;
-      --danger-soft: rgba(248, 113, 113, 0.16);
-      --fav: #fb7185;
-      --fav-soft: rgba(251, 113, 133, 0.16);
-      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-      --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
-      --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
+    html[data-theme="light"] {
+      color-scheme: light;
     }
 
-    /* Native OS Palettes: Apple Liquid Glass (macOS / iOS) */
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #141414;
+      --surface: #1c1c1e;
+      --surface-2: #242426;
+      --surface-hover: #2c2c2e;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.20);
+      --text: #f5f5f7;
+      --text-muted: #c7c7cc;
+      --text-subtle: #8e8e93;
+      --accent: #0a84ff;
+      --accent-hover: #409cff;
+      --accent-soft: rgba(10, 132, 255, 0.18);
+      --success: #30d158;
+      --success-soft: rgba(48, 209, 88, 0.18);
+      --warn: #ff9f0a;
+      --warn-soft: rgba(255, 159, 10, 0.18);
+      --danger: #ff453a;
+      --danger-soft: rgba(255, 69, 58, 0.18);
+      --fav: #ff375f;
+      --fav-soft: rgba(255, 55, 95, 0.18);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+      --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+
+    /* Native OS Palettes: Apple Liquid Glass (macOS / iOS HIG) */
     html[data-platform="apple"] {
       --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
-      --bg: #eef2f9;
-      --surface: rgba(255, 255, 255, 0.72);
-      --surface-2: rgba(246, 248, 253, 0.62);
+      --bg: #f2f2f7;
+      --surface: rgba(255, 255, 255, 0.78);
+      --surface-2: rgba(242, 242, 247, 0.74);
       --surface-hover: rgba(0, 0, 0, 0.045);
-      --border: rgba(15, 23, 42, 0.09);
-      --border-strong: rgba(15, 23, 42, 0.16);
+      --border: rgba(60, 60, 67, 0.12);
+      --border-strong: rgba(60, 60, 67, 0.22);
       --text: #1d1d1f;
-      --text-muted: #515154;
-      --text-subtle: #6e6e73;
+      --text-muted: rgba(60, 60, 67, 0.74);
+      --text-subtle: rgba(60, 60, 67, 0.54);
       --accent: #007aff;
       --accent-hover: #0066d6;
-      --accent-soft: rgba(0, 122, 255, 0.14);
+      --accent-soft: rgba(0, 122, 255, 0.13);
       --success: #248a3d;
       --success-soft: rgba(52, 199, 89, 0.16);
       --warn: #b25000;
@@ -138,18 +257,18 @@ export function renderAppHtml() {
       --radius: 16px;
     }
     html[data-platform="apple"][data-theme="dark"] {
-      --bg: #0b0d14;
-      --surface: rgba(28, 30, 40, 0.68);
-      --surface-2: rgba(38, 42, 56, 0.56);
+      --bg: #141414;
+      --surface: rgba(28, 28, 30, 0.78);
+      --surface-2: rgba(44, 44, 46, 0.72);
       --surface-hover: rgba(255, 255, 255, 0.08);
       --border: rgba(255, 255, 255, 0.11);
-      --border-strong: rgba(255, 255, 255, 0.2);
-      --text: #f5f5f7;
-      --text-muted: #c7c7cc;
-      --text-subtle: #8e8e93;
+      --border-strong: rgba(255, 255, 255, 0.20);
+      --text: #ffffff;
+      --text-muted: rgba(235, 235, 245, 0.70);
+      --text-subtle: rgba(235, 235, 245, 0.46);
       --accent: #0a84ff;
       --accent-hover: #409cff;
-      --accent-soft: rgba(10, 132, 255, 0.22);
+      --accent-soft: rgba(10, 132, 255, 0.18);
       --success: #30d158;
       --success-soft: rgba(48, 209, 88, 0.18);
       --warn: #ff9f0a;
@@ -159,6 +278,9 @@ export function renderAppHtml() {
       --fav: #ff375f;
       --fav-soft: rgba(255, 55, 95, 0.18);
     }
+    html[data-platform="apple"][data-apple-mobile="true"][data-theme="dark"] {
+      --bg: #000000;
+    }
 
     /* Native OS Palettes: Windows 11 Fluent 2 / Mica */
     html[data-platform="windows"] {
@@ -167,55 +289,55 @@ export function renderAppHtml() {
       --surface: #f9f9f9;
       --surface-2: #ffffff;
       --surface-hover: rgba(0, 0, 0, 0.038);
-      --border: rgba(0, 0, 0, 0.08);
+      --border: rgba(0, 0, 0, 0.06);
       --border-strong: rgba(0, 0, 0, 0.16);
       --text: #1a1a1a;
       --text-muted: #5c5c5c;
       --text-subtle: #707070;
-      --accent: #0067c0;
-      --accent-hover: #005fb8;
-      --accent-soft: rgba(0, 103, 192, 0.09);
+      --accent: #005fb8;
+      --accent-hover: #0067c0;
+      --accent-soft: rgba(0, 95, 184, 0.09);
       --radius: 8px;
     }
     html[data-platform="windows"][data-theme="dark"] {
       --bg: #202020;
       --surface: #272727;
-      --surface-2: #2d2d2d;
+      --surface-2: #2c2c2c;
       --surface-hover: rgba(255, 255, 255, 0.06);
-      --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.15);
+      --border: rgba(255, 255, 255, 0.07);
+      --border-strong: rgba(255, 255, 255, 0.14);
       --text: #ffffff;
-      --text-muted: #d0d0d0;
-      --text-subtle: #9e9e9e;
-      --accent: #4cc2ff;
-      --accent-hover: #70d0ff;
-      --accent-soft: rgba(76, 194, 255, 0.12);
+      --text-muted: #cfcfcf;
+      --text-subtle: #9a9a9a;
+      --accent: #60cdff;
+      --accent-hover: #77d4ff;
+      --accent-soft: rgba(96, 205, 255, 0.13);
     }
 
     /* Native OS Palettes: Android Material 3 / Material You */
     html[data-platform="android"] {
       --font-sans: "Roboto", "Google Sans", system-ui, sans-serif;
       --bg: #f8f9ff;
-      --surface: #f0f3fb;
-      --surface-2: #e7ecf7;
-      --surface-hover: #dfe5f4;
-      --border: #d5dce8;
-      --border-strong: #bfc8d8;
+      --surface: #f2f3fa;
+      --surface-2: #ecedf4;
+      --surface-hover: #e6e8ef;
+      --border: #c4c6d0;
+      --border-strong: #74777f;
       --text: #191c20;
       --text-muted: #44474e;
       --text-subtle: #5c6068;
       --accent: #365e9d;
-      --accent-hover: #284b82;
-      --accent-soft: #d6e3ff;
-      --radius: 20px;
+      --accent-hover: #274d8a;
+      --accent-soft: #d7e3ff;
+      --radius: 16px;
     }
     html[data-platform="android"][data-theme="dark"] {
       --bg: #111318;
-      --surface: #191c22;
-      --surface-2: #232730;
-      --surface-hover: #2c313c;
-      --border: #363c48;
-      --border-strong: #4a5262;
+      --surface: #191c20;
+      --surface-2: #1d2024;
+      --surface-hover: #282a2f;
+      --border: #44474f;
+      --border-strong: #8e9099;
       --text: #e2e2e9;
       --text-muted: #c4c6d0;
       --text-subtle: #8e9099;
@@ -247,6 +369,7 @@ export function renderAppHtml() {
     .app-shell {
       display: flex;
       min-height: 100vh;
+      min-height: 100dvh;
     }
 
     /* Sidebar */
@@ -258,6 +381,9 @@ export function renderAppHtml() {
       display: flex;
       flex-direction: column;
       height: 100vh;
+      height: 100dvh;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
       position: sticky;
       top: 0;
       z-index: 20;
@@ -661,9 +787,9 @@ export function renderAppHtml() {
       position: sticky;
       top: 0;
       z-index: 15;
-      background: transparent;
+      background: var(--surface);
       border-bottom: none;
-      padding: 0;
+      padding: env(safe-area-inset-top) 0 0;
       display: flex;
       flex-direction: column;
       gap: 0;
@@ -803,7 +929,7 @@ export function renderAppHtml() {
 
     /* Content Area */
     .content {
-      padding: 20px 24px 40px;
+      padding: 20px 24px calc(40px + env(safe-area-inset-bottom));
       flex: 1;
     }
 
@@ -891,7 +1017,7 @@ export function renderAppHtml() {
       backdrop-filter: blur(6px);
     }
     .tag-new { background: var(--accent); color: #fff; }
-    .tag-kind { background: rgba(15, 23, 42, 0.72); color: #fff; }
+    .tag-kind { background: rgba(0, 0, 0, 0.72); color: #fff; }
     .tag-down { background: var(--success-soft); color: var(--success); border: 1px solid rgba(22,163,74,0.25); }
     .tag-up { background: var(--warn-soft); color: var(--warn); border: 1px solid rgba(217,119,6,0.25); }
 
@@ -921,8 +1047,8 @@ export function renderAppHtml() {
     }
     html[data-theme="dark"] .fav-btn,
     html[data-theme="dark"] .hide-btn {
-      background: rgba(20, 25, 35, 0.9);
-      color: #94a3b8;
+      background: rgba(28, 28, 30, 0.86);
+      color: #a1a1a6;
     }
     .fav-btn:hover,
     .hide-btn:hover { transform: scale(1.08); }
@@ -1221,22 +1347,23 @@ export function renderAppHtml() {
     /* Toast */
     .toast-wrap {
       position: fixed;
-      right: 20px;
-      bottom: 20px;
+      right: calc(16px + env(safe-area-inset-right));
+      bottom: calc(20px + env(safe-area-inset-bottom));
       z-index: 80;
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
     .toast {
-      background: #0f172a;
+      background: #1c1c1e;
       color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.12);
       padding: 10px 14px;
-      border-radius: 10px;
+      border-radius: 12px;
       font-size: 13px;
       font-weight: 500;
       box-shadow: var(--shadow-md);
-      max-width: 340px;
+      max-width: min(340px, calc(100vw - 32px));
       display: flex;
       align-items: center;
       gap: 10px;
@@ -1289,21 +1416,12 @@ export function renderAppHtml() {
     }
 
     /* Platform Component Overrides */
-    html[data-platform="apple"] body {
-      background:
-        radial-gradient(900px 540px at 10% -10%, rgba(10, 132, 255, 0.14), transparent 62%),
-        radial-gradient(760px 500px at 95% 5%, rgba(175, 82, 222, 0.10), transparent 58%),
-        var(--bg);
-      background-attachment: fixed;
-    }
+    html[data-platform="apple"] body,
     html[data-platform="apple"][data-theme="dark"] body {
-      background:
-        radial-gradient(900px 540px at 10% -10%, rgba(10, 132, 255, 0.22), transparent 62%),
-        radial-gradient(760px 500px at 95% 5%, rgba(191, 90, 242, 0.16), transparent 58%),
-        var(--bg);
-      background-attachment: fixed;
+      background: var(--bg);
     }
     html[data-platform="apple"] .sidebar,
+    html[data-platform="apple"] .topbar,
     html[data-platform="apple"] .topbar-row,
     html[data-platform="apple"] .controls-row,
     html[data-platform="apple"] .card,
@@ -1312,25 +1430,35 @@ export function renderAppHtml() {
     html[data-platform="apple"] .fav-btn,
     html[data-platform="apple"] .hide-btn,
     html[data-platform="apple"] .toast {
-      backdrop-filter: saturate(190%) blur(28px);
-      -webkit-backdrop-filter: saturate(190%) blur(28px);
+      backdrop-filter: saturate(180%) blur(24px);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
     }
     html[data-platform="apple"] .sidebar,
     html[data-platform="apple"] .card,
     html[data-platform="apple"] .modal {
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), var(--shadow-sm);
+      box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.85), var(--shadow-sm);
     }
     html[data-platform="apple"][data-theme="dark"] .sidebar,
     html[data-platform="apple"][data-theme="dark"] .card,
     html[data-platform="apple"][data-theme="dark"] .modal {
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-sm);
+      box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), var(--shadow-sm);
     }
-    html[data-platform="apple"] .modal { border-radius: 20px; }
+    html[data-platform="apple"] .modal { border-radius: 22px; }
+    html[data-platform="apple"] .btn-primary,
+    html[data-platform="apple"] .tabs,
+    html[data-platform="apple"] .tab-btn,
+    html[data-platform="apple"] .pill { border-radius: 999px; }
     html[data-platform="apple"] .btn,
-    html[data-platform="apple"] .nav-item { border-radius: 11px; }
+    html[data-platform="apple"] .nav-item { border-radius: 10px; }
     html[data-platform="apple"] .nav-item.active {
-      background: var(--accent-soft);
-      border-color: rgba(0, 122, 255, 0.28);
+      background: rgba(0, 0, 0, 0.065);
+      border-color: transparent;
+      color: var(--accent);
+    }
+    html[data-platform="apple"][data-theme="dark"] .nav-item.active {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: transparent;
+      color: var(--accent);
     }
     html[data-platform="apple"] .account-switcher {
       background: transparent;
@@ -1342,8 +1470,12 @@ export function renderAppHtml() {
     html[data-platform="windows"] .btn,
     html[data-platform="windows"] .nav-item,
     html[data-platform="windows"] .input,
-    html[data-platform="windows"] .select { border-radius: 6px; }
+    html[data-platform="windows"] .select,
+    html[data-platform="windows"] .account-tab,
+    html[data-platform="windows"] .tab-btn { border-radius: 4px; }
+    html[data-platform="windows"] .card,
     html[data-platform="windows"] .modal { border-radius: 8px; }
+    html[data-platform="windows"] .card { background: var(--surface-2); }
     html[data-platform="windows"] .nav-item { position: relative; }
     html[data-platform="windows"] .nav-item.active {
       background: var(--surface-hover);
@@ -1371,14 +1503,22 @@ export function renderAppHtml() {
     html[data-platform="android"] .btn,
     html[data-platform="android"] .tabs,
     html[data-platform="android"] .tab-btn,
+    html[data-platform="android"] .account-tab,
     html[data-platform="android"] .pill { border-radius: 999px; }
+    html[data-platform="android"] .card {
+      background: var(--surface);
+      box-shadow: none;
+    }
     html[data-platform="android"] .modal { border-radius: 28px; }
     html[data-platform="android"] .nav-item.active {
       background: var(--accent-soft);
       border-color: transparent;
-      color: var(--text);
+      color: #001b3e;
     }
-    html[data-platform="android"][data-theme="dark"] .btn-primary { color: #0a305f; }
+    html[data-platform="android"][data-theme="dark"] .nav-item.active {
+      color: #d7e3ff;
+    }
+    html[data-platform="android"][data-theme="dark"] .btn-primary { color: #002f65; }
 
     /* Account Switcher & Viewing Banner */
     .account-switcher {
@@ -1490,21 +1630,77 @@ export function renderAppHtml() {
       background: var(--fav-soft);
     }
 
-    /* Mobile / Narrow Window fallback */
+    /* Mobile / Narrow Window & Touch Fallbacks */
     .mobile-menu-btn { display: none; }
+    .sidebar-backdrop { display: none; }
+    @media (hover: none) {
+      .search-row:hover .search-hover-actions,
+      .group-row:hover .search-hover-actions { display: none; }
+      .search-row .nav-item { padding-right: 48px; }
+      .group-row .search-hover-actions,
+      .search-row .nav-item.active + .search-hover-actions {
+        display: flex;
+      }
+      .fav-btn, .hide-btn {
+        width: 36px;
+        height: 36px;
+      }
+    }
     @media (max-width: 900px) {
       .sidebar {
         position: fixed;
-        left: -290px;
-        transition: left 0.2s ease;
+        top: 0;
+        left: 0;
+        width: min(86vw, 310px);
+        transform: translateX(-105%);
+        transition: transform 0.22s ease;
+        z-index: 40;
       }
-      .sidebar.open { left: 0; }
+      .sidebar.open {
+        transform: translateX(0);
+        box-shadow: var(--shadow-lg);
+      }
+      .sidebar-backdrop.open {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.45);
+        z-index: 35;
+      }
       .mobile-menu-btn { display: inline-flex; }
-      .topbar-row { height: auto; min-height: var(--header-h); padding: 10px 14px; flex-wrap: wrap; }
-      .controls-row { height: auto; min-height: var(--subbar-h); padding: 10px 14px; flex-wrap: wrap; }
-      .controls-row .filters-bar { flex-wrap: wrap; }
+      .topbar-row { height: auto; min-height: 54px; padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
+      .view-title { font-size: 17px; }
+      .controls-row { height: auto; min-height: 0; padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
+      .controls-row .filters-bar {
+        width: 100%;
+        margin-left: 0;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .filter-search { flex: 1 1 170px; width: auto; min-width: 0; }
+      .filter-price { width: 92px; }
+      .input, .select, textarea { font-size: 16px; }
+      .viewing-banner { margin: 10px 12px 0; }
       .detail-layout { grid-template-columns: 1fr; }
       .form-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .content { padding: 12px 12px calc(28px + env(safe-area-inset-bottom)); }
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .card-body { padding: 9px 10px 10px; gap: 6px; }
+      .card-title { font-size: 12.5px; min-height: 34px; }
+      .grid.list-mode .card-img-wrap { width: 112px; flex: 0 0 112px; height: 106px; }
+      .modal-backdrop { padding: 0; align-items: flex-end; }
+      .modal {
+        width: 100%;
+        max-width: 100% !important;
+        max-height: 92dvh;
+        border-radius: 22px 22px 0 0 !important;
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+    }
+    @media (max-width: 360px) {
+      .grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -1580,6 +1776,7 @@ export function renderAppHtml() {
         </div>
       </div>
     </aside>
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
 
     <!-- Main Panel -->
     <main class="main">
@@ -1806,15 +2003,31 @@ export function renderAppHtml() {
                 <option value="126">126 items (max per page)</option>
               </select>
             </div>
-            <div class="form-field full">
+            <div class="form-field">
               <label for="stPlatform">Appearance / OS Style</label>
               <select id="stPlatform" class="select" onchange="applyPlatform(this.value)">
-                <option value="auto">Auto (Detect OS automatically)</option>
+                <option value="auto">Auto (Detect OS)</option>
                 <option value="apple">macOS / iOS (Liquid Glass)</option>
                 <option value="windows">Windows 11 (Fluent)</option>
                 <option value="android">Android (Material You)</option>
               </select>
               <span class="form-hint" id="stPlatformHint"></span>
+            </div>
+            <div class="form-field">
+              <label for="stTheme">Color Mode</label>
+              <select id="stTheme" class="select" onchange="applyThemeMode(this.value)">
+                <option value="auto">Auto (Follow System)</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+              <span class="form-hint">Matches Safari / system light or dark automatically when set to Auto.</span>
+            </div>
+            <div class="form-field full" id="stPwaBox" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+              <div>
+                <div style="font-size:12.5px;font-weight:700;">Install as App (PWA)</div>
+                <div class="form-hint" id="stInstallHint">Works as a standalone app on iOS, Android, and Windows Chrome.</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="stInstallBtn" style="display:none" onclick="installPwaApp()">📲 Install App</button>
             </div>
             <div class="form-field full">
               <label for="stPasscode">Optional App Passcode</label>
@@ -1914,6 +2127,8 @@ export function renderAppHtml() {
     };
 
     var filterTimer = null;
+    var deferredInstallPrompt = null;
+    var systemDarkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
     function detectPlatform() {
       var ua = (navigator.userAgent || "").toLowerCase();
@@ -1924,34 +2139,105 @@ export function renderAppHtml() {
       return "windows";
     }
 
+    function isAppleMobileDevice() {
+      var ua = (navigator.userAgent || "").toLowerCase();
+      var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+      return /iphone|ipad|ipod/.test(ua) || (plat.indexOf("mac") !== -1 && (navigator.maxTouchPoints || 0) > 1);
+    }
+
+    function getSurfaceThemeColor(platform, theme) {
+      if (platform === "apple") {
+        if (theme === "dark") return isAppleMobileDevice() ? "#000000" : "#1c1c1e";
+        return "#f2f2f7";
+      }
+      if (platform === "android") {
+        return theme === "dark" ? "#191c20" : "#f2f3fa";
+      }
+      return theme === "dark" ? "#202020" : "#f3f3f3";
+    }
+
+    function syncThemeChrome() {
+      var r = document.documentElement;
+      var platform = r.getAttribute("data-platform") || detectPlatform();
+      var theme = r.getAttribute("data-theme") || "light";
+      r.style.colorScheme = theme;
+      if (isAppleMobileDevice()) r.setAttribute("data-apple-mobile", "true");
+      else r.removeAttribute("data-apple-mobile");
+
+      var csMeta = document.querySelector('meta[name="color-scheme"]');
+      if (csMeta) csMeta.setAttribute("content", theme);
+
+      var dynMeta = document.getElementById("dynamicThemeColor");
+      if (dynMeta) dynMeta.setAttribute("content", getSurfaceThemeColor(platform, theme));
+    }
+
     function applyPlatform(mode) {
       var chosen = mode && mode !== "auto" ? mode : detectPlatform();
       if (chosen !== "apple" && chosen !== "windows" && chosen !== "android") {
         chosen = detectPlatform();
       }
       document.documentElement.setAttribute("data-platform", chosen);
-      var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) {
-        meta.setAttribute(
-          "content",
-          chosen === "apple" ? "#007aff" : chosen === "android" ? "#365e9d" : "#0067c0"
-        );
-      }
+      syncThemeChrome();
     }
 
     function initPlatform() {
       applyPlatform(localStorage.getItem("lbr_platform") || "auto");
     }
 
+    function applyThemeMode(mode) {
+      var chosen = mode;
+      if (mode === "light" || mode === "dark") {
+        localStorage.setItem("lbr_theme", mode);
+      } else {
+        localStorage.removeItem("lbr_theme");
+        chosen = systemDarkQuery && systemDarkQuery.matches ? "dark" : "light";
+      }
+      document.documentElement.setAttribute("data-theme", chosen);
+      syncThemeChrome();
+    }
+
     function initTheme() {
       var saved = localStorage.getItem("lbr_theme");
-      var theme = saved || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      var theme = (saved === "light" || saved === "dark")
+        ? saved
+        : (systemDarkQuery && systemDarkQuery.matches ? "dark" : "light");
       document.documentElement.setAttribute("data-theme", theme);
+      syncThemeChrome();
     }
+
     function toggleTheme() {
       var cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", cur);
-      localStorage.setItem("lbr_theme", cur);
+      applyThemeMode(cur);
+      var stSel = document.getElementById("stTheme");
+      if (stSel) stSel.value = cur;
+    }
+
+    if (systemDarkQuery && typeof systemDarkQuery.addEventListener === "function") {
+      systemDarkQuery.addEventListener("change", function(ev) {
+        var saved = localStorage.getItem("lbr_theme");
+        if (saved !== "light" && saved !== "dark") {
+          document.documentElement.setAttribute("data-theme", ev.matches ? "dark" : "light");
+          syncThemeChrome();
+        }
+      });
+    }
+
+    window.addEventListener("beforeinstallprompt", function(e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      var btn = document.getElementById("stInstallBtn");
+      if (btn) btn.style.display = "inline-flex";
+    });
+
+    async function installPwaApp() {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      try {
+        await deferredInstallPrompt.userChoice;
+      } catch (err) {}
+      deferredInstallPrompt = null;
+      var btn = document.getElementById("stInstallBtn");
+      if (btn) btn.style.display = "none";
     }
 
     function toggleLayout() {
@@ -1961,8 +2247,20 @@ export function renderAppHtml() {
       renderItems();
     }
 
+    function closeSidebar() {
+      var sb = document.getElementById("sidebar");
+      var bd = document.getElementById("sidebarBackdrop");
+      if (sb) sb.classList.remove("open");
+      if (bd) bd.classList.remove("open");
+    }
+
     function toggleSidebar() {
-      document.getElementById("sidebar").classList.toggle("open");
+      var sb = document.getElementById("sidebar");
+      var bd = document.getElementById("sidebarBackdrop");
+      if (!sb) return;
+      var nextOpen = !sb.classList.contains("open");
+      sb.classList.toggle("open", nextOpen);
+      if (bd) bd.classList.toggle("open", nextOpen);
     }
 
     function toast(msg, isError, undoLabel, undoFn) {
@@ -2156,6 +2454,7 @@ export function renderAppHtml() {
       state.view = "new";
       state.searchId = null;
       state.groupName = null;
+      closeSidebar();
       bootstrap();
     }
 
@@ -2216,7 +2515,7 @@ export function renderAppHtml() {
       state.searchId = null;
       var grp = state.groups.find(function(x) { return x.name === groupName; });
       state.searchTab = grp && grp.new_count > 0 ? "new" : "active";
-      document.getElementById("sidebar").classList.remove("open");
+      closeSidebar();
       renderSidebar();
       updateHeader();
       loadItems();
@@ -2632,7 +2931,7 @@ export function renderAppHtml() {
       state.view = view;
       state.searchId = null;
       state.groupName = null;
-      document.getElementById("sidebar").classList.remove("open");
+      closeSidebar();
       renderSidebar();
       updateHeader();
       loadItems();
@@ -2644,7 +2943,7 @@ export function renderAppHtml() {
       state.groupName = null;
       var sr = state.searches.find(function(x) { return x.id === id; });
       state.searchTab = sr && sr.new_count > 0 ? "new" : "active";
-      document.getElementById("sidebar").classList.remove("open");
+      closeSidebar();
       renderSidebar();
       updateHeader();
       loadItems();
@@ -3293,7 +3592,22 @@ export function renderAppHtml() {
       if (platHint) {
         var det = detectPlatform();
         var detLabel = det === "apple" ? "macOS / iOS (Liquid Glass)" : det === "android" ? "Android (Material You)" : "Windows 11 (Fluent)";
-        platHint.textContent = "Detected OS on this device: " + detLabel;
+        platHint.textContent = "Detected OS: " + detLabel;
+      }
+      var thSel = document.getElementById("stTheme");
+      if (thSel) {
+        var st = localStorage.getItem("lbr_theme");
+        thSel.value = (st === "light" || st === "dark") ? st : "auto";
+      }
+      var instBtn = document.getElementById("stInstallBtn");
+      var instHint = document.getElementById("stInstallHint");
+      var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || Boolean(window.navigator.standalone);
+      if (instBtn) instBtn.style.display = (!isStandalone && deferredInstallPrompt) ? "inline-flex" : "none";
+      if (instHint) {
+        if (isStandalone) instHint.textContent = "Installed and running in standalone app mode.";
+        else if (isAppleMobileDevice()) instHint.textContent = "On iPhone/iPad: tap Share (↑) → Add to Home Screen in Safari.";
+        else if (deferredInstallPrompt) instHint.textContent = "Ready to install directly as an app on this device.";
+        else instHint.textContent = "Use your browser menu (Install App / Add to Home Screen) to install.";
       }
       document.getElementById("stPasscode").value = "";
       document.getElementById("stClearPasscode").checked = false;
@@ -3316,6 +3630,10 @@ export function renderAppHtml() {
       if (platSel) {
         localStorage.setItem("lbr_platform", platSel.value);
         applyPlatform(platSel.value);
+      }
+      var thSel = document.getElementById("stTheme");
+      if (thSel) {
+        applyThemeMode(thSel.value);
       }
       var payload = {
         display_name: (document.getElementById("stDisplayName") || {}).value || "",
@@ -3444,6 +3762,9 @@ export function renderAppHtml() {
 
     initTheme();
     initPlatform();
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(function() {});
+    }
     document.getElementById("layoutToggleBtn").textContent = state.layout === "grid" ? "⊞ Grid" : "☰ List";
     bootstrap();
   </script>

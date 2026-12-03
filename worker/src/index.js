@@ -34,7 +34,8 @@ import {
   updateSearch,
   updateSettings,
 } from "./db.js";
-import { renderAppHtml, renderFaviconSvg, renderManifestJson } from "./ui.js";
+import { renderRadarPng } from "./icons.js";
+import { renderAppHtml, renderFaviconSvg, renderManifestJson, renderServiceWorkerJs } from "./ui.js";
 
 const REFRESH_COOLDOWN_MS = 15 * 1000;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
@@ -269,6 +270,39 @@ export default {
           headers: {
             "Content-Type": "application/manifest+json; charset=utf-8",
             "Cache-Control": "public, max-age=86400",
+          },
+        });
+      }
+      if (method === "GET" && path === "/apple-touch-icon.png") {
+        return new Response(await renderRadarPng(180), {
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=86400",
+          },
+        });
+      }
+      if (method === "GET" && path === "/icon-192.png") {
+        return new Response(await renderRadarPng(192), {
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=86400",
+          },
+        });
+      }
+      if (method === "GET" && path === "/icon-512.png") {
+        return new Response(await renderRadarPng(512), {
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=86400",
+          },
+        });
+      }
+      if (method === "GET" && path === "/sw.js") {
+        return new Response(renderServiceWorkerJs(), {
+          headers: {
+            "Content-Type": "application/javascript; charset=utf-8",
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/",
           },
         });
       }
