@@ -215,28 +215,16 @@ export function parseExcludeTokens(excludeTerms) {
 }
 
 /**
- * Shared filter check for both live scraping and DB pruning after search edits.
- * Evaluates excluded words, min/max price, and optional UF state filter.
- * @param {object} item
+ * Pre-compile search filters once per scrape/prune pass to avoid repeated normalization.
  * @param {object} search
- * @returns {boolean}
+ * @returns {{ excludes: string[], searchUf: string, minPriceCents: number | null, maxPriceCents: number | null }}
  */
-export function itemMatchesSearchFilters(item, search) {
+export function compileSearchFilter(search) {
   const excludes = parseExcludeTokens(search?.exclude_terms);
-  if (excludes.length > 0) {
-    const haystack = normalizeText(`${item?.title || ""} ${item?.auction_house || ""}`);
-    if (excludes.some((ex) => haystack.includes(ex))) return false;
-  }
-
-  const itemUf = String(item?.state_uf || "").trim().toUpperCase();
   const searchUf =
     search?.uf && search.uf !== "*"
       ? String(search.uf).trim().toUpperCase()
       : "";
-  if (searchUf && itemUf && itemUf !== searchUf) {
-    return false;
-  }
-
   const minPriceCents =
     search?.min_price !== null &&
     search?.min_price !== undefined &&
@@ -249,14 +237,43 @@ export function itemMatchesSearchFilters(item, search) {
     search?.max_price !== ""
       ? Number(search.max_price) * 100
       : null;
+  return {
+    excludes,
+    searchUf,
+    minPriceCents: minPriceCents !== null && Number.isFinite(minPriceCents) ? minPriceCents : null,
+    maxPriceCents: maxPriceCents !== null && Number.isFinite(maxPriceCents) ? maxPriceCents : null,
+  };
+}
+
+/**
+ * Shared filter check for both live scraping and DB pruning after search edits.
+ * Evaluates excluded words, min/max price, and optional UF state filter.
+ * @param {object} item
+ * @param {object} search
+ * @param {ReturnType<typeof compileSearchFilter> | null} [compiled]
+ * @returns {boolean}
+ */
+export function itemMatchesSearchFilters(item, search, compiled = null) {
+  const { excludes, searchUf, minPriceCents, maxPriceCents } =
+    compiled || compileSearchFilter(search);
+
+  if (excludes.length > 0) {
+    const haystack = normalizeText(`${item?.title || ""} ${item?.auction_house || ""}`);
+    if (excludes.some((ex) => haystack.includes(ex))) return false;
+  }
+
+  const itemUf = String(item?.state_uf || "").trim().toUpperCase();
+  if (searchUf && itemUf && itemUf !== searchUf) {
+    return false;
+  }
 
   if (item?.price_cents !== null && item?.price_cents !== undefined) {
     const cents = Number(item.price_cents);
     if (Number.isFinite(cents)) {
-      if (minPriceCents !== null && Number.isFinite(minPriceCents) && cents < minPriceCents) {
+      if (minPriceCents !== null && cents < minPriceCents) {
         return false;
       }
-      if (maxPriceCents !== null && Number.isFinite(maxPriceCents) && cents > maxPriceCents) {
+      if (maxPriceCents !== null && cents > maxPriceCents) {
         return false;
       }
     }
@@ -346,7 +363,7 @@ export async function scrapeSearch(search, itemsPerFetch = 84) {
   const rewriter = new HTMLRewriter()
     .on("p.mb-3.h3 span.number", {
       text(chunk) {
-        totalCountBuf += chunk.text;
+        if (chunk.text) totalCountBuf += chunk.text;
       },
     })
     .on("div.col-md-3.px-2.mostbidded", {
@@ -374,14 +391,14 @@ export async function scrapeSearch(search, itemsPerFetch = 84) {
         });
       },
     })
-    .on("div.col-md-3.px-2.mostbidded a.stretched-link", {
+    .on(".mostbidded a.stretched-link", {
       element(el) {
         if (!currentCard) return;
         const href = el.getAttribute("href");
         if (href) currentCard.href = href;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.product-image > img", {
+    .on(".mostbidded div.product-image > img", {
       element(el) {
         if (!currentCard) return;
         const src = el.getAttribute("src");
@@ -390,12 +407,12 @@ export async function scrapeSearch(search, itemsPerFetch = 84) {
         if (alt) currentCard.imgAlt = alt;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.sale-flash", {
+    .on(".mostbidded div.sale-flash", {
       text(chunk) {
-        if (currentCard) currentCard.badgeText += chunk.text;
+        if (currentCard && chunk.text) currentCard.badgeText += chunk.text;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.product-title a", {
+    .on(".mostbidded div.product-title a", {
       element(el) {
         if (!currentCard) return;
         const titleAttr = el.getAttribute("title");
@@ -408,29 +425,29 @@ export async function scrapeSearch(search, itemsPerFetch = 84) {
         }
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.product-title h3", {
+    .on(".mostbidded div.product-title h3", {
       text(chunk) {
-        if (currentCard) currentCard.h3Text += chunk.text;
+        if (currentCard && chunk.text) currentCard.h3Text += chunk.text;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.venda-price", {
+    .on(".mostbidded div.venda-price", {
       text(chunk) {
-        if (currentCard) currentCard.priceText += chunk.text;
+        if (currentCard && chunk.text) currentCard.priceText += chunk.text;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.mostbidded__info", {
+    .on(".mostbidded div.mostbidded__info", {
       text(chunk) {
-        if (currentCard && !currentCard._inHouseLink) {
+        if (currentCard && !currentCard._inHouseLink && chunk.text) {
           currentCard.dateInfoText += chunk.text;
         }
       },
     })
-    .on("div.col-md-3.px-2.mostbidded span.pesq-uf", {
+    .on(".mostbidded span.pesq-uf", {
       text(chunk) {
-        if (currentCard) currentCard.ufText += chunk.text;
+        if (currentCard && chunk.text) currentCard.ufText += chunk.text;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.mostbidded__info a", {
+    .on(".mostbidded div.mostbidded__info a", {
       element(el) {
         if (!currentCard) return;
         const card = currentCard;
@@ -442,17 +459,17 @@ export async function scrapeSearch(search, itemsPerFetch = 84) {
         });
       },
       text(chunk) {
-        if (currentCard) currentCard.houseText += chunk.text;
+        if (currentCard && chunk.text) currentCard.houseText += chunk.text;
       },
     })
-    .on("div.col-md-3.px-2.mostbidded div.ellipsis-overflow a", {
+    .on(".mostbidded div.ellipsis-overflow a", {
       element(el) {
         if (!currentCard) return;
         const href = el.getAttribute("href");
         if (href && !currentCard.houseHref) currentCard.houseHref = href;
       },
       text(chunk) {
-        if (currentCard) currentCard.houseText += chunk.text;
+        if (currentCard && chunk.text) currentCard.houseText += chunk.text;
       },
     });
 
@@ -470,12 +487,13 @@ export async function scrapeSearch(search, itemsPerFetch = 84) {
   const totalRemoteCount = totalDigits ? Number(totalDigits) : rawCards.length;
 
   // Deduplicate by piece_id and apply exclude_terms, UF, and price filters
+  const compiledFilter = compileSearchFilter(search);
   const deduped = [];
   const seenIds = new Set();
   for (const item of rawCards) {
     if (seenIds.has(item.piece_id)) continue;
     seenIds.add(item.piece_id);
-    if (!itemMatchesSearchFilters(item, search)) continue;
+    if (!itemMatchesSearchFilters(item, search, compiledFilter)) continue;
     deduped.push(item);
   }
 

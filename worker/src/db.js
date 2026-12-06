@@ -2,7 +2,7 @@
  * D1 persistence, minimal-write delta sync, and query helpers for LeilõesBR Radar.
  */
 
-import { itemMatchesSearchFilters, scrapeSearch } from "./scraper.js";
+import { compileSearchFilter, itemMatchesSearchFilters, scrapeSearch } from "./scraper.js";
 
 const QUERY_CHUNK_SIZE = 75;
 const BATCH_CHUNK_SIZE = 50;
@@ -489,9 +489,10 @@ export async function pruneExcludedItemsForSearch(db, search) {
     .all();
   rowsRead += extractD1Meta(res).rowsRead;
 
+  const compiledFilter = compileSearchFilter(search);
   const dropIds = [];
   for (const row of res.results || []) {
-    if (!itemMatchesSearchFilters(row, search)) {
+    if (!itemMatchesSearchFilters(row, search, compiledFilter)) {
       dropIds.push(row.piece_id);
     }
   }
@@ -1354,7 +1355,7 @@ export async function runScheduledSync(env) {
        WHERE enabled = 1
          AND (last_synced_at IS NULL OR last_synced_at <= ?1)
        ORDER BY COALESCE(last_synced_at, '') ASC, id ASC
-       LIMIT 3`
+       LIMIT 1`
     )
     .bind(cutoffIso)
     .all();
