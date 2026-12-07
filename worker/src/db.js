@@ -393,7 +393,7 @@ export async function getSearchById(db, id, accountEmail = null) {
 }
 
 /**
- * Get sidebar badge counts for one account (new arrivals, favorites, ending soon, price drops, total active, hidden).
+ * Get sidebar badge counts for one account (new arrivals, favorites, ending soon, total active, hidden).
  * @param {D1Database} db
  * @param {string} accountEmail
  * @returns {Promise<object>}
@@ -403,7 +403,7 @@ export async function getSummaryCounts(db, accountEmail) {
   const now = nowIso();
   const in48h = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
 
-  const [newRow, favRow, endingRow, allRow, hiddenRow, priceDropsRow] = await db.batch([
+  const [newRow, favRow, endingRow, allRow, hiddenRow] = await db.batch([
     db
       .prepare(
         `SELECT COUNT(DISTINCT si.piece_id) AS cnt
@@ -440,20 +440,6 @@ export async function getSummaryCounts(db, accountEmail) {
     db
       .prepare(`SELECT COUNT(*) AS cnt FROM user_items WHERE account_email = ?1 AND is_hidden = 1`)
       .bind(acct),
-    db
-      .prepare(
-        `SELECT COUNT(DISTINCT si.piece_id) AS cnt
-         FROM search_items si
-         JOIN saved_searches s ON s.id = si.search_id AND s.account_email = ?1
-         JOIN items i ON i.piece_id = si.piece_id
-         LEFT JOIN user_items ui ON ui.piece_id = i.piece_id AND ui.account_email = ?1
-         WHERE si.is_active = 1
-           AND COALESCE(ui.is_hidden, 0) = 0
-           AND i.previous_price_cents IS NOT NULL
-           AND i.price_cents IS NOT NULL
-           AND i.price_cents < i.previous_price_cents`
-      )
-      .bind(acct),
   ]);
 
   return {
@@ -462,7 +448,6 @@ export async function getSummaryCounts(db, accountEmail) {
     total_ending_soon: Number(endingRow.results?.[0]?.cnt || 0),
     total_active: Number(allRow.results?.[0]?.cnt || 0),
     total_hidden: Number(hiddenRow.results?.[0]?.cnt || 0),
-    total_price_drops: Number(priceDropsRow.results?.[0]?.cnt || 0),
   };
 }
 
@@ -1399,7 +1384,7 @@ export async function runScheduledSync(env) {
 }
 
 /**
- * Query tracked items for an account view ('new', 'favorites', 'ending', 'price_drops', 'all', 'hidden', 'group', or 'search').
+ * Query tracked items for an account view ('new', 'favorites', 'ending', 'all', 'hidden', 'group', or 'search').
  * @param {D1Database} db
  * @param {object} opts
  * @returns {Promise<Array<object>>}
@@ -1473,16 +1458,6 @@ export async function listItems(db, opts = {}) {
     where.push(`i.auction_at IS NOT NULL AND i.auction_at >= ?${p} AND i.auction_at <= ?${p + 1}`);
     binds.push(now, in48h);
     p += 2;
-  } else if (view === "price_drops") {
-    where.push("COALESCE(ui.is_hidden, 0) = 0");
-    where.push(
-      "i.previous_price_cents IS NOT NULL AND i.price_cents IS NOT NULL AND i.price_cents < i.previous_price_cents"
-    );
-    where.push(`EXISTS (
-      SELECT 1 FROM search_items si2
-      JOIN saved_searches ss2 ON ss2.id = si2.search_id
-      WHERE si2.piece_id = i.piece_id AND ss2.account_email = ?1 AND si2.is_active = 1
-    )`);
   } else {
     // 'all'
     where.push("COALESCE(ui.is_hidden, 0) = 0");
@@ -1516,9 +1491,7 @@ export async function listItems(db, opts = {}) {
       ? "COALESCE(ui.hidden_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
       : view === "favorites"
         ? "COALESCE(ui.favorited_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
-        : view === "price_drops"
-          ? "COALESCE(i.price_changed_at, i.first_seen_at) DESC, CAST(i.piece_id AS INTEGER) DESC"
-          : "i.first_seen_at DESC, CAST(i.piece_id AS INTEGER) DESC";
+        : "i.first_seen_at DESC, CAST(i.piece_id AS INTEGER) DESC";
   if (sort === "auction_soon") {
     orderBy = "CASE WHEN i.auction_at IS NULL THEN 1 ELSE 0 END ASC, i.auction_at ASC, i.first_seen_at DESC";
   } else if (sort === "price_asc") {

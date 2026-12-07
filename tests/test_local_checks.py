@@ -84,11 +84,11 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "cloneSearchToAccount",
             "updateItemHidden",
             "total_hidden",
-            "total_price_drops",
-            'view === "price_drops"',
             "maxPrice",
         ):
             self.assertIn(marker, db_src)
+        self.assertNotIn("total_price_drops", db_src)
+        self.assertNotIn("price_drops", db_src)
 
         index_src = (ROOT / "worker/src/index.js").read_text(encoding="utf-8")
         for marker in (
@@ -116,7 +116,6 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "ungroupDropzone",
             "toggleHidden",
             "selectView('hidden')",
-            "selectView('price_drops')",
             "setSearchTab('hidden')",
             "stQuotaCard",
             "--header-h",
@@ -158,6 +157,7 @@ class TestLocalWorkerChecks(unittest.TestCase):
         ):
             self.assertIn(marker, ui_src)
         self.assertNotIn("rgba(10, 132, 255, 0.22)", ui_src)
+        self.assertNotIn("price_drops", ui_src)
         self.assertNotIn('<meta name="theme-color" content="#f2f2f7" media=', ui_src)
         self.assertNotIn('data-platform="windows"', ui_src)
         self.assertNotIn('data-platform="android"', ui_src)

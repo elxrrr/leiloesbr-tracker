@@ -1326,25 +1326,6 @@ export function renderAppHtml() {
       min-width: 44px;
       text-align: center;
     }
-    .badge-drop {
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 0 7px;
-      height: 20px;
-      min-width: 24px;
-      border-radius: 999px;
-      background: transparent;
-      color: var(--text-subtle);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-variant-numeric: tabular-nums;
-    }
-    .badge-drop.has-drops {
-      background: var(--success-soft);
-      color: var(--success);
-      font-weight: 700;
-    }
 
     /* Platform Component Overrides */
     html[data-platform="apple"] body,
@@ -1698,10 +1679,6 @@ export function renderAppHtml() {
         <button class="nav-item" data-view="ending" onclick="selectView('ending')">
           <span class="nav-left"><span class="nav-icon">⏳</span><span class="nav-text"><span class="nav-name">Ending Soon (48h)</span></span></span>
           <span class="nav-right"><span class="badge-count" id="cntEnding">0</span></span>
-        </button>
-        <button class="nav-item" data-view="price_drops" onclick="selectView('price_drops')">
-          <span class="nav-left"><span class="nav-icon">📉</span><span class="nav-text"><span class="nav-name">Price Drops</span></span></span>
-          <span class="nav-right"><span class="badge-drop" id="cntDrops">0</span></span>
         </button>
         <button class="nav-item" data-view="all" onclick="selectView('all')">
           <span class="nav-left"><span class="nav-icon">📦</span><span class="nav-text"><span class="nav-name">All Tracked</span></span></span>
@@ -2063,7 +2040,7 @@ export function renderAppHtml() {
       layout: localStorage.getItem("lbr_layout") || "grid",
       searches: [],
       groups: [],
-      summary: { total_new: 0, total_favorites: 0, total_ending_soon: 0, total_price_drops: 0, total_active: 0, total_hidden: 0 },
+      summary: { total_new: 0, total_favorites: 0, total_ending_soon: 0, total_active: 0, total_hidden: 0 },
       settings: {},
       quota: null,
       items: [],
@@ -2731,12 +2708,6 @@ export function renderAppHtml() {
       cntNew.style.display = s.total_new > 0 ? "inline-block" : "none";
       document.getElementById("cntFav").textContent = s.total_favorites || 0;
       document.getElementById("cntEnding").textContent = s.total_ending_soon || 0;
-      var cntDropsEl = document.getElementById("cntDrops");
-      if (cntDropsEl) {
-        var dropCnt = Number(s.total_price_drops || 0);
-        cntDropsEl.textContent = dropCnt;
-        cntDropsEl.classList.toggle("has-drops", dropCnt > 0);
-      }
       document.getElementById("cntAll").textContent = s.total_active || 0;
       var cntHiddenEl = document.getElementById("cntHidden");
       if (cntHiddenEl) cntHiddenEl.textContent = s.total_hidden || 0;
@@ -2887,7 +2858,6 @@ export function renderAppHtml() {
           new: "New Arrivals",
           favorites: "Favorites",
           ending: "Ending Soon (48h)",
-          price_drops: "Price Drops",
           all: "All Tracked Items",
           hidden: "Hidden / Archived"
         };
@@ -2990,8 +2960,6 @@ export function renderAppHtml() {
           ? "You are all caught up! No unseen new items right now."
           : state.view === "favorites"
           ? "No favorite items yet. Click the heart on any item to save it here."
-          : state.view === "price_drops"
-          ? "No active price drops detected yet. When a tracked lot drops in price on a future sync, it will appear here."
           : (state.view === "hidden" || state.searchTab === "hidden")
           ? "No hidden items. Click the hide icon on any lot card to tuck it away here."
           : "No items match the current filter.";
