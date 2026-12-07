@@ -28,7 +28,7 @@ Manually re-searching auction catalogs every day takes time and misses newly lis
 - **Price Drops & Urgent Lots** — Automatically detects price reductions (`↓`), highlights auctions ending within **48 hours**, and adds filterable **Price Drops** and **Max R$** controls plus green/red **Max Bid** budget pills on cards.
 - **One-Click Hide & Fast Keyboard Triage** — Tuck unwanted lots away into **Hidden / Archived** with an Undo toast, browse details with high-resolution (`img_g`) previews, and triage lots quickly using `←` / `→` (`k` / `j`), `f` (favorite), `h` (hide & advance), `o` (open lot), and `/`.
 - **Favorites, Calendar & CSV Export** — Save lots permanently (even if the parent search is deleted), attach personal notes & target max bids, download `.ics` calendar reminders, or export your Favorites to UTF-8 CSV.
-- **OS-Adaptive Native Look & Feel + PWA** — Automatically adapts to **macOS / iOS** (Apple colors + Liquid Glass translucency), **Windows 11** (Fluent 2 / Mica), and **Android** (Material 3 / Material You), with Light/Dark toggle, Grid/List view, optional in-app passcode, and standalone PWA install support.
+- **Apple HIG Look & Feel + Safari PWA** — Built exclusively around Apple Human Interface Guidelines for **macOS / iOS** (native system colors + Liquid Glass translucency), with Auto/Light/Dark toggle, Grid/List view, optional in-app passcode, and standalone Safari Add to Home Screen / Add to Dock PWA support.
 
 ---
 
@@ -39,7 +39,7 @@ This app is designed to run for **\$0/month** on Cloudflare's permanent Free pla
 | Service | Free Tier Limit | Built-In App Protection |
 | --- | --- | --- |
 | **Workers Free** | 100,000 requests/day **hard cap** (shared across account) | `MAX_DAILY_API_REQUESTS = 6,000/day`, `READ_BURST_LIMIT = 60/min`, `WRITE_BURST_LIMIT = 30/min`, `REFRESH_BURST_LIMIT = 15/min`, `15s` per-search cooldown, `16 KB` max JSON body |
-| **D1 Free** | 5M rows read/day, 100k rows written/day, 5 GB storage (hard caps reset at `00:00 UTC`) | Persisted `daily_quota` hard cutoffs: `MAX_DAILY_D1_WRITES = 55,000`, `MAX_DAILY_D1_READS = 2,500,000`, `MAX_DAILY_SCRAPES = 180`, `MAX_DAILY_WRITE_OPS = 800`, staggered Cron (`LIMIT 3` searches / 15m tick), `50` searches, `40` groups, `6,000` items, `200` logs (oldest ended non-favorite/non-hidden lots auto-prune when full) |
+| **D1 Free** | 5M rows read/day, 100k rows written/day, 5 GB storage (hard caps reset at `00:00 UTC`) | Persisted `daily_quota` hard cutoffs: `MAX_DAILY_D1_WRITES = 55,000`, `MAX_DAILY_D1_READS = 2,500,000`, `MAX_DAILY_SCRAPES = 180`, `MAX_DAILY_WRITE_OPS = 800`, staggered Cron (`LIMIT 1` search / 15m tick), `50` searches, `40` groups, `6,000` items, `200` logs (oldest ended non-favorite/non-hidden lots auto-prune when full) |
 | **Zero Trust Free** | Up to 50 users permanently free | Locked strictly to your allowlisted emails (`ALLOWED_EMAILS`) |
 
 If any daily quota or burst rate limit triggers, the Worker returns HTTP `429` (`Retry-After`) before mutating D1, `/api/usage` reports live counters, and **Settings** displays today's UTC usage against each cap.
@@ -77,11 +77,11 @@ Set Worker variables in `worker/wrangler.jsonc` (or Cloudflare Dashboard -> Work
 2. Add an **Allow** policy matching the exact emails listed in `ALLOWED_EMAILS` (e.g. via One-Time PIN or Google/Apple login).
 3. Disable preview URLs (`previews_enabled: false`) in Worker Settings so the app is reachable only on your Access-protected route.
 
-### 4. Install as a Desktop / Mobile App (PWA)
+### 4. Install as a Mac / iOS App (PWA)
 
-1. Open `https://<your-worker>.workers.dev` in Chrome (Windows/macOS/Android) or Safari (iOS/macOS) and sign in with Cloudflare Access.
-2. Install as a standalone app (`Install` icon in Chrome's address bar or **Add to Home Screen** on mobile).
-3. Optionally customize your nickname (`My Display Name`) and OS style override inside **⚙ Settings**.
+1. Open `https://<your-worker>.workers.dev` in Safari (iOS/macOS) and sign in with Cloudflare Access.
+2. Install as a standalone app (**Share → Add to Home Screen** on iPhone/iPad, or **File → Add to Dock** in macOS Safari).
+3. Optionally customize your nickname (`My Display Name`) and Color Mode (`Auto / Light / Dark`) inside **⚙ Settings**.
 
 ### 5. Run Local Checks
 

@@ -121,7 +121,6 @@ class TestLocalWorkerChecks(unittest.TestCase):
             "stQuotaCard",
             "--header-h",
             "data-platform",
-            "detectPlatform",
             "stepItemModal",
             "exportFavoritesCsv",
             "accountSwitcher",
@@ -160,6 +159,9 @@ class TestLocalWorkerChecks(unittest.TestCase):
             self.assertIn(marker, ui_src)
         self.assertNotIn("rgba(10, 132, 255, 0.22)", ui_src)
         self.assertNotIn('<meta name="theme-color" content="#f2f2f7" media=', ui_src)
+        self.assertNotIn('data-platform="windows"', ui_src)
+        self.assertNotIn('data-platform="android"', ui_src)
+        self.assertNotIn('id="stPlatform"', ui_src)
 
 
 if __name__ == "__main__":

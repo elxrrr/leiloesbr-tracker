@@ -1,7 +1,7 @@
 /**
- * Self-contained OS-adaptive web application UI and PWA shell for LeilõesBR Radar.
+ * Self-contained Apple HIG web application UI and PWA shell for LeilõesBR Radar.
  * Zero external CDN dependencies; supports Safari Dark Mode, macOS/iOS Liquid Glass,
- * Windows 11 Fluent 2, Android Material You, and iOS/Android/Windows PWA install.
+ * and Add to Home Screen / Add to Dock PWA install.
  */
 
 export function renderFaviconSvg() {
@@ -137,22 +137,16 @@ export function renderAppHtml() {
     (function() {
       var ua = (navigator.userAgent || "").toLowerCase();
       var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
-      var detected = (/android/.test(ua) || /android/.test(plat)) ? "android"
-        : (/mac|iphone|ipad|ipod|darwin/.test(ua) || /mac|iphone|ipad|ipod/.test(plat)) ? "apple"
-        : "windows";
-      var modeP = "auto";
       var modeT = "auto";
       try {
-        modeP = localStorage.getItem("lbr_platform") || "auto";
         var savedT = localStorage.getItem("lbr_theme_mode");
         if (savedT === "auto" || savedT === "light" || savedT === "dark") modeT = savedT;
       } catch (e) {}
-      var p = (modeP === "apple" || modeP === "windows" || modeP === "android") ? modeP : detected;
       var sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
       var t = (modeT === "light" || modeT === "dark") ? modeT : (sysDark ? "dark" : "light");
       var isAppleMob = /iphone|ipad|ipod/.test(ua) || (plat.indexOf("mac") !== -1 && (navigator.maxTouchPoints || 0) > 1);
       var r = document.documentElement;
-      r.setAttribute("data-platform", p);
+      r.setAttribute("data-platform", "apple");
       r.setAttribute("data-theme", t);
       r.setAttribute("data-theme-mode", modeT);
       if (isAppleMob) r.setAttribute("data-apple-mobile", "true");
@@ -165,12 +159,7 @@ export function renderAppHtml() {
       if (cs) cs.setAttribute("content", t);
       var tc = document.getElementById("themeColorMeta");
       if (tc) {
-        var map = {
-          apple: { light: "#f2f2f7", dark: isAppleMob ? "#000000" : "#1c1c1e" },
-          windows: { light: "#f3f3f3", dark: "#202020" },
-          android: { light: "#f2f3fa", dark: "#191c20" }
-        };
-        tc.setAttribute("content", (map[p] && map[p][t]) || "#1c1c1e");
+        tc.setAttribute("content", t === "dark" ? (isAppleMob ? "#000000" : "#1c1c1e") : "#f2f2f7");
       }
     })();
   </script>
@@ -287,70 +276,6 @@ export function renderAppHtml() {
     }
     html[data-platform="apple"][data-apple-mobile="true"][data-theme="dark"] {
       --bg: #000000;
-    }
-
-    /* Native OS Palettes: Windows 11 Fluent 2 / Mica */
-    html[data-platform="windows"] {
-      --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-      --bg: #f3f3f3;
-      --surface: #f9f9f9;
-      --surface-2: #ffffff;
-      --surface-hover: rgba(0, 0, 0, 0.038);
-      --border: rgba(0, 0, 0, 0.06);
-      --border-strong: rgba(0, 0, 0, 0.16);
-      --text: #1a1a1a;
-      --text-muted: #5c5c5c;
-      --text-subtle: #707070;
-      --accent: #005fb8;
-      --accent-hover: #0067c0;
-      --accent-soft: rgba(0, 95, 184, 0.09);
-      --radius: 8px;
-    }
-    html[data-platform="windows"][data-theme="dark"] {
-      --bg: #202020;
-      --surface: #272727;
-      --surface-2: #2c2c2c;
-      --surface-hover: rgba(255, 255, 255, 0.06);
-      --border: rgba(255, 255, 255, 0.07);
-      --border-strong: rgba(255, 255, 255, 0.14);
-      --text: #ffffff;
-      --text-muted: #cfcfcf;
-      --text-subtle: #9a9a9a;
-      --accent: #60cdff;
-      --accent-hover: #77d4ff;
-      --accent-soft: rgba(96, 205, 255, 0.13);
-    }
-
-    /* Native OS Palettes: Android Material 3 / Material You */
-    html[data-platform="android"] {
-      --font-sans: "Roboto", "Google Sans", system-ui, sans-serif;
-      --bg: #f8f9ff;
-      --surface: #f2f3fa;
-      --surface-2: #ecedf4;
-      --surface-hover: #e6e8ef;
-      --border: #c4c6d0;
-      --border-strong: #74777f;
-      --text: #191c20;
-      --text-muted: #44474e;
-      --text-subtle: #5c6068;
-      --accent: #365e9d;
-      --accent-hover: #274d8a;
-      --accent-soft: #d7e3ff;
-      --radius: 16px;
-    }
-    html[data-platform="android"][data-theme="dark"] {
-      --bg: #111318;
-      --surface: #191c20;
-      --surface-2: #1d2024;
-      --surface-hover: #282a2f;
-      --border: #44474f;
-      --border-strong: #8e9099;
-      --text: #e2e2e9;
-      --text-muted: #c4c6d0;
-      --text-subtle: #8e9099;
-      --accent: #aac7ff;
-      --accent-hover: #c5d9ff;
-      --accent-soft: #284777;
     }
 
     * { box-sizing: border-box; }
@@ -1472,59 +1397,6 @@ export function renderAppHtml() {
       background: var(--surface);
     }
 
-    html[data-platform="windows"] .btn,
-    html[data-platform="windows"] .nav-item,
-    html[data-platform="windows"] .input,
-    html[data-platform="windows"] .select,
-    html[data-platform="windows"] .account-tab,
-    html[data-platform="windows"] .tab-btn { border-radius: 4px; }
-    html[data-platform="windows"] .card,
-    html[data-platform="windows"] .modal { border-radius: 8px; }
-    html[data-platform="windows"] .card { background: var(--surface-2); }
-    html[data-platform="windows"] .nav-item { position: relative; }
-    html[data-platform="windows"] .nav-item.active {
-      background: var(--surface-hover);
-      border-color: transparent;
-      color: var(--text);
-    }
-    html[data-platform="windows"] .nav-item.active::before {
-      content: "";
-      position: absolute;
-      left: 0;
-      top: 50%;
-      transform: translateY(-50%);
-      width: 3px;
-      height: 16px;
-      border-radius: 999px;
-      background: var(--accent);
-    }
-    html[data-platform="windows"] .input:focus,
-    html[data-platform="windows"] .select:focus {
-      border-bottom: 2px solid var(--accent);
-    }
-    html[data-platform="windows"][data-theme="dark"] .btn-primary { color: #000000; }
-
-    html[data-platform="android"] .nav-item,
-    html[data-platform="android"] .btn,
-    html[data-platform="android"] .tabs,
-    html[data-platform="android"] .tab-btn,
-    html[data-platform="android"] .account-tab,
-    html[data-platform="android"] .pill { border-radius: 999px; }
-    html[data-platform="android"] .card {
-      background: var(--surface);
-      box-shadow: none;
-    }
-    html[data-platform="android"] .modal { border-radius: 28px; }
-    html[data-platform="android"] .nav-item.active {
-      background: var(--accent-soft);
-      border-color: transparent;
-      color: #001b3e;
-    }
-    html[data-platform="android"][data-theme="dark"] .nav-item.active {
-      color: #d7e3ff;
-    }
-    html[data-platform="android"][data-theme="dark"] .btn-primary { color: #002f65; }
-
     /* Account Switcher & Viewing Banner */
     .account-switcher {
       height: var(--subbar-h);
@@ -1603,8 +1475,6 @@ export function renderAppHtml() {
       opacity: 1;
       background: var(--surface-hover);
     }
-    html[data-platform="android"] .account-tab { border-radius: 999px; }
-    html[data-platform="windows"] .account-tab { border-radius: 6px; }
 
     .viewing-banner {
       margin: 14px 24px 0;
@@ -2097,17 +1967,7 @@ export function renderAppHtml() {
                 <option value="126">126 items (max per page)</option>
               </select>
             </div>
-            <div class="form-field">
-              <label for="stPlatform">Appearance / OS Style</label>
-              <select id="stPlatform" class="select" onchange="applyPlatform(this.value)">
-                <option value="auto">Auto (Detect OS)</option>
-                <option value="apple">macOS / iOS (Liquid Glass)</option>
-                <option value="windows">Windows 11 (Fluent)</option>
-                <option value="android">Android (Material You)</option>
-              </select>
-              <span class="form-hint" id="stPlatformHint"></span>
-            </div>
-            <div class="form-field">
+            <div class="form-field full">
               <label for="stTheme">Color Mode</label>
               <select id="stTheme" class="select" onchange="applyThemeMode(this.value)">
                 <option value="auto">Auto (Follow System)</option>
@@ -2119,7 +1979,7 @@ export function renderAppHtml() {
             <div class="form-field full" id="stPwaBox" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
               <div>
                 <div style="font-size:12.5px;font-weight:700;">Install as App (PWA)</div>
-                <div class="form-hint" id="stInstallHint">Works as a standalone app on iOS, Android, and Windows Chrome.</div>
+                <div class="form-hint" id="stInstallHint">Add to Home Screen on iOS or Add to Dock on macOS Safari.</div>
               </div>
               <button type="button" class="btn btn-primary btn-sm" id="stInstallBtn" style="display:none" onclick="installPwaApp()">📲 Install App</button>
             </div>
@@ -2224,30 +2084,15 @@ export function renderAppHtml() {
     var deferredInstallPrompt = null;
     var systemDarkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
-    function detectPlatform() {
-      var ua = (navigator.userAgent || "").toLowerCase();
-      var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
-      if (/android/.test(ua) || /android/.test(plat)) return "android";
-      if (/mac|iphone|ipad|ipod|darwin/.test(ua) || /mac|iphone|ipad|ipod/.test(plat)) return "apple";
-      if (/win/.test(ua) || /win/.test(plat)) return "windows";
-      return "windows";
-    }
-
     function isAppleMobileDevice() {
       var ua = (navigator.userAgent || "").toLowerCase();
       var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
       return /iphone|ipad|ipod/.test(ua) || (plat.indexOf("mac") !== -1 && (navigator.maxTouchPoints || 0) > 1);
     }
 
-    function getSurfaceThemeColor(platform, theme) {
-      if (platform === "apple") {
-        if (theme === "dark") return isAppleMobileDevice() ? "#000000" : "#1c1c1e";
-        return "#f2f2f7";
-      }
-      if (platform === "android") {
-        return theme === "dark" ? "#191c20" : "#f2f3fa";
-      }
-      return theme === "dark" ? "#202020" : "#f3f3f3";
+    function getSurfaceThemeColor(theme) {
+      if (theme === "dark") return isAppleMobileDevice() ? "#000000" : "#1c1c1e";
+      return "#f2f2f7";
     }
 
     function getThemeMode() {
@@ -2265,7 +2110,7 @@ export function renderAppHtml() {
 
     function syncThemeChrome() {
       var r = document.documentElement;
-      var platform = r.getAttribute("data-platform") || detectPlatform();
+      r.setAttribute("data-platform", "apple");
       var mode = getThemeMode();
       var theme = resolveTheme(mode);
       r.setAttribute("data-theme", theme);
@@ -2278,7 +2123,7 @@ export function renderAppHtml() {
       if (csMeta) csMeta.setAttribute("content", theme);
 
       var dynMeta = document.getElementById("themeColorMeta");
-      if (dynMeta) dynMeta.setAttribute("content", getSurfaceThemeColor(platform, theme));
+      if (dynMeta) dynMeta.setAttribute("content", getSurfaceThemeColor(theme));
 
       var thBtn = document.getElementById("themeBtn");
       if (thBtn) {
@@ -2289,17 +2134,8 @@ export function renderAppHtml() {
       if (stSel) stSel.value = mode;
     }
 
-    function applyPlatform(mode) {
-      var chosen = mode && mode !== "auto" ? mode : detectPlatform();
-      if (chosen !== "apple" && chosen !== "windows" && chosen !== "android") {
-        chosen = detectPlatform();
-      }
-      document.documentElement.setAttribute("data-platform", chosen);
-      syncThemeChrome();
-    }
-
     function initPlatform() {
-      applyPlatform(localStorage.getItem("lbr_platform") || "auto");
+      syncThemeChrome();
       if (isAppleMobileDevice()) {
         var tb = document.querySelector(".topbar");
         var cr = document.querySelector(".controls-row");
@@ -3719,16 +3555,6 @@ export function renderAppHtml() {
       document.getElementById("stAutoEnabled").checked = state.settings.auto_sync_enabled === "true";
       document.getElementById("stInterval").value = state.settings.refresh_interval_hours || "4";
       document.getElementById("stPerFetch").value = state.settings.items_per_fetch || "84";
-      var platSel = document.getElementById("stPlatform");
-      if (platSel) {
-        platSel.value = localStorage.getItem("lbr_platform") || "auto";
-      }
-      var platHint = document.getElementById("stPlatformHint");
-      if (platHint) {
-        var det = detectPlatform();
-        var detLabel = det === "apple" ? "macOS / iOS (Liquid Glass)" : det === "android" ? "Android (Material You)" : "Windows 11 (Fluent)";
-        platHint.textContent = "Detected OS: " + detLabel;
-      }
       var thSel = document.getElementById("stTheme");
       if (thSel) {
         thSel.value = getThemeMode();
@@ -3760,11 +3586,6 @@ export function renderAppHtml() {
 
     async function saveSettingsForm(e) {
       e.preventDefault();
-      var platSel = document.getElementById("stPlatform");
-      if (platSel) {
-        localStorage.setItem("lbr_platform", platSel.value);
-        applyPlatform(platSel.value);
-      }
       var thSel = document.getElementById("stTheme");
       if (thSel) {
         applyThemeMode(thSel.value);
